@@ -2,7 +2,7 @@
 
 What changed in each release of Splashdown. Downloads are on the [releases page](https://github.com/bhowerton/splashdown/releases).
 
-## Unreleased
+## 0.14.0 — 2026-12-07
 
 - **OpenRouter turns speech into text four times as quickly.** Its speech default is now MAI-Transcribe 2.5, sent to OpenRouter's transcription service: about 0.4 s for a dictation instead of 1.75 s, as accurate in English and more accurate in other languages in the eval, for about $0.10 an hour of speech. Any of OpenRouter's speech models can be chosen in Settings (Whisper, Voxtral, Deepgram and others), and a model you chose before is used as it was.
 - **Cohere Transcribe 2, on your computer.** Two new speech models in Settings → AI Models → More models, Apache-2.0: Cohere Transcribe 2 Nano (528 MB) and the larger Cohere Transcribe 2 (1.4 GB). They know 14 languages (English, most of Western Europe's, Greek, Polish, Chinese, Japanese, Korean, Vietnamese and Arabic), did better than Nemotron 3.5 in German, French and Korean in the eval, and write the text a few hundredths of a second after you let go on an Apple Silicon Mac. Nemotron 3.5 stays the default, since it writes as you speak. The speech engine is updated for them (transcribe.cpp 0.6.0).
