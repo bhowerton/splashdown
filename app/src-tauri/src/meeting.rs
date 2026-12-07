@@ -667,6 +667,7 @@ mod tests {
         let choice = splashdown_config::SpeechChoice {
             provider: splashdown_config::SpeechProvider::WhisperLocal,
             model: id,
+            base_url: None,
         };
         let speech = crate::session::FileSpeech {
             stt: splashdown_providers::factory::speech(&choice, &Secrets::default(), &models)

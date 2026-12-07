@@ -263,6 +263,7 @@ function collect() {
     s.speech.model = $("stt-model").value.trim() || null;
   }
   s.speech.provider = sttProvider;
+  s.speech.base_url = $("stt-url").value.trim() || null;
 
   const aiProvider = $("ai-provider").value;
   if (aiProvider !== s.ai.provider) {
@@ -309,7 +310,10 @@ async function refresh() {
 
 // Any control marked data-setting saves the whole form when it changes.
 document.querySelectorAll("[data-setting]").forEach((el) => {
-  el.addEventListener("change", () => save());
+  el.addEventListener("change", async () => {
+    await save();
+    settingChanged(el);
+  });
 });
 $("run-setup").addEventListener("click", () => call("open_onboarding"));
 // The log never contains dictated text, so it's safe to attach to a bug report.

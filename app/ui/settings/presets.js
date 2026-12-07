@@ -598,7 +598,7 @@ function modelRow(p) {
   const wrap = document.createElement("span");
   wrap.className = "model-pick";
   wrap.append(sel);
-  const cloudModel = ["openai", "openrouter", "anthropic", "custom"].includes(current);
+  const cloudModel = ["openai", "openrouter", "anthropic", "groq", "gemini", "custom"].includes(current);
   if (cloudModel) {
     const name = document.createElement("input");
     name.type = "text";

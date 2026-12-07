@@ -1,5 +1,6 @@
-//! Cloud speech-to-text: the OpenAI transcription endpoint, and audio-input
-//! chat models (used for OpenRouter, which has no transcription endpoint).
+//! Cloud speech-to-text: OpenAI's transcription endpoint (OpenAI, Groq and
+//! compatible servers), and audio-input chat models (OpenRouter's and
+//! Gemini's).
 
 use async_trait::async_trait;
 use base64::Engine;
@@ -74,7 +75,16 @@ impl SpeechToText for TranscriptionApi {
         Ok(Transcript {
             words: Vec::new(),
             text: text.to_string(),
-            usage: crate::pricing::transcription_usage(&self.model, &json, seconds),
+            usage: if self.endpoint.is_local() {
+                splashdown_core::Usage::FREE
+            } else {
+                crate::pricing::transcription_usage(
+                    self.endpoint.flavor(),
+                    &self.model,
+                    &json,
+                    seconds,
+                )
+            },
         })
     }
 }
@@ -113,11 +123,9 @@ impl ChatAudioTranscriber {
                 splashdown_core::provider::list(&mixed)
             ));
         }
-        json!({
+        let mut body = json!({
             "model": self.model,
             "temperature": 0,
-            // OpenRouter: report each request's actual cost in the reply.
-            "usage": { "include": true },
             "messages": [
                 { "role": "system", "content": CHAT_STT_SYSTEM },
                 { "role": "user", "content": [
@@ -128,7 +136,13 @@ impl ChatAudioTranscriber {
                     }},
                 ]},
             ],
-        })
+        });
+        if self.endpoint.flavor() == crate::endpoint::Flavor::OpenRouter {
+            // Report each request's actual cost in the reply.
+            body["usage"] = json!({ "include": true });
+        }
+        crate::chat::add_reasoning_settings(&mut body, self.endpoint.flavor(), &self.model);
+        body
     }
 }
 
@@ -149,7 +163,7 @@ impl SpeechToText for ChatAudioTranscriber {
         Ok(Transcript {
             words: Vec::new(),
             text,
-            usage: crate::pricing::text_usage(
+            usage: crate::pricing::audio_chat_usage(
                 self.endpoint.flavor(),
                 self.endpoint.is_local(),
                 &self.model,

@@ -1,5 +1,6 @@
-//! HTTP endpoints: OpenAI, OpenRouter or any OpenAI-compatible base URL
-//! (Ollama, LM Studio, Groq, ...), and Anthropic's Messages API.
+//! HTTP endpoints: OpenAI, OpenRouter, Groq, Google's Gemini API (through
+//! its OpenAI-compatible endpoint) or any OpenAI-compatible base URL
+//! (Ollama, LM Studio, ...), and Anthropic's Messages API.
 
 use std::time::Duration;
 
@@ -9,6 +10,8 @@ use splashdown_core::ProviderError;
 pub const OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
 pub const OPENROUTER_BASE_URL: &str = "https://openrouter.ai/api/v1";
 pub const ANTHROPIC_BASE_URL: &str = "https://api.anthropic.com/v1";
+pub const GROQ_BASE_URL: &str = "https://api.groq.com/openai/v1";
+pub const GEMINI_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
 /// The Messages API version we're written against (no sampling settings).
 const ANTHROPIC_VERSION: &str = "2026-10-21";
 
@@ -18,6 +21,8 @@ pub enum Flavor {
     OpenRouter,
     Custom,
     Anthropic,
+    Groq,
+    Gemini,
 }
 
 impl Flavor {
@@ -27,8 +32,17 @@ impl Flavor {
             Flavor::OpenRouter => "openrouter",
             Flavor::Custom => "custom",
             Flavor::Anthropic => "anthropic",
+            Flavor::Groq => "groq",
+            Flavor::Gemini => "gemini",
         }
     }
+}
+
+/// What checking a key found beyond "accepted": something that will stop
+/// it working, said in a sentence.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KeyCheck {
+    pub warning: Option<String>,
 }
 
 #[derive(Clone)]
@@ -66,6 +80,14 @@ impl Endpoint {
         Self::new(Flavor::Anthropic, ANTHROPIC_BASE_URL, Some(api_key.into()))
     }
 
+    pub fn groq(api_key: impl Into<String>) -> Self {
+        Self::new(Flavor::Groq, GROQ_BASE_URL, Some(api_key.into()))
+    }
+
+    pub fn gemini(api_key: impl Into<String>) -> Self {
+        Self::new(Flavor::Gemini, GEMINI_BASE_URL, Some(api_key.into()))
+    }
+
     pub fn custom(base_url: impl Into<String>, api_key: Option<String>) -> Self {
         Self::new(Flavor::Custom, &base_url.into(), api_key)
     }
@@ -99,9 +121,80 @@ impl Endpoint {
         let path = match self.flavor {
             // Returns the key's own info; fails with 401 for a bad key.
             Flavor::OpenRouter => "key",
-            Flavor::OpenAi | Flavor::Custom | Flavor::Anthropic => "models",
+            _ => "models",
         };
         self.send_json(self.authed(self.http.get(format!("{}/{path}", self.base_url))))
+            .await
+            .map(|_| ())
+    }
+
+    /// `verify`, and then whether the key can actually be used: a key on an
+    /// account with no credit is accepted by the checks above but fails
+    /// every request. OpenRouter reports its credit; for OpenAI a request
+    /// for one token of `model` finds out (and that the key may use it),
+    /// for about a millionth of a dollar.
+    pub async fn check_key(&self, model: Option<&str>) -> Result<KeyCheck, ProviderError> {
+        match self.flavor {
+            Flavor::OpenRouter => {
+                let key = self
+                    .send_json(self.authed(self.http.get(format!("{}/key", self.base_url))))
+                    .await?;
+                if let Some(warning) = openrouter_key_warning(&key) {
+                    return Ok(KeyCheck {
+                        warning: Some(warning),
+                    });
+                }
+                // The account's credit; a key without access to it still works.
+                let credits = self
+                    .send_json(self.authed(self.http.get(format!("{}/credits", self.base_url))))
+                    .await
+                    .ok();
+                Ok(KeyCheck {
+                    warning: credits.as_ref().and_then(openrouter_credit_warning),
+                })
+            }
+            Flavor::OpenAi => {
+                self.verify().await?;
+                let Some(model) = model else {
+                    return Ok(KeyCheck::default());
+                };
+                match self.try_model(model).await {
+                    Ok(()) => Ok(KeyCheck::default()),
+                    Err(e) => Ok(KeyCheck {
+                        warning: Some(usage_warning(&e)),
+                    }),
+                }
+            }
+            _ => self.verify().await.map(|()| KeyCheck::default()),
+        }
+    }
+
+    /// Asks `model` for one token: whether this key can use it right now.
+    pub async fn try_model(&self, model: &str) -> Result<(), ProviderError> {
+        if self.flavor == Flavor::Anthropic {
+            let body = serde_json::json!({
+                "model": model,
+                "max_tokens": 1,
+                "messages": [{ "role": "user", "content": "Hi" }],
+            });
+            return self
+                .send_json(self.post("messages").json(&body))
+                .await
+                .map(|_| ());
+        }
+        let tokens = if self.flavor == Flavor::OpenAi {
+            "max_completion_tokens"
+        } else {
+            "max_tokens"
+        };
+        // Reasoning models think first: room for that, or they return
+        // nothing (which still shows the model works).
+        let mut body = serde_json::json!({
+            "model": model,
+            "messages": [{ "role": "user", "content": "Hi" }],
+        });
+        body[tokens] = serde_json::json!(16);
+        self.send_json(self.post("chat/completions").json(&body))
             .await
             .map(|_| ())
     }
@@ -204,7 +297,10 @@ impl Endpoint {
             .map_err(|e| Failure::Fatal(network_error(e)))?;
         let json: Option<Value> = serde_json::from_str(&body).ok();
 
-        if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
+        if status == reqwest::StatusCode::UNAUTHORIZED
+            || status == reqwest::StatusCode::FORBIDDEN
+            || rejected_key(status, &body)
+        {
             return Err(Failure::Fatal(ProviderError::Auth));
         }
         // OpenRouter can report upstream errors with a 200 status and the
@@ -227,8 +323,9 @@ impl Endpoint {
             }
         };
         let err = ProviderError::Api(format!("{status}: {message}"));
-        // 529 is Anthropic's "overloaded".
-        if matches!(code, 429 | 500 | 502 | 503 | 504 | 529) {
+        // 529 is Anthropic's "overloaded". A 429 for an account with no
+        // credit left won't get better a moment later.
+        if matches!(code, 429 | 500 | 502 | 503 | 504 | 529) && !out_of_credit(&message) {
             Err(Failure::Transient(err))
         } else {
             Err(Failure::Fatal(err))
@@ -330,6 +427,56 @@ fn network_error(e: reqwest::Error) -> ProviderError {
     }
 }
 
+/// Google's API answers a bad key with 400 "API key not valid" rather
+/// than 401.
+fn rejected_key(status: reqwest::StatusCode, body: &str) -> bool {
+    status == reqwest::StatusCode::BAD_REQUEST
+        && (body.contains("API_KEY_INVALID") || body.contains("API key not valid"))
+}
+
+/// An error that says the account has no credit or quota left.
+fn out_of_credit(message: &str) -> bool {
+    let m = message.to_ascii_lowercase();
+    m.contains("insufficient_quota")
+        || m.contains("exceeded your current quota")
+        || m.contains("insufficient credits")
+        || m.contains("credit balance is too low")
+}
+
+/// Why a key that was accepted still can't be used, from the error a test
+/// request got.
+fn usage_warning(e: &ProviderError) -> String {
+    let text = e.to_string();
+    if out_of_credit(&text) {
+        "this account has no credit left. Add some with the provider (a few dollars lasts months), then dictate again.".into()
+    } else if text.contains("does not exist")
+        || text.contains("model_not_found")
+        || text.contains("404")
+    {
+        "this key can't use the model chosen in Settings. Check the model's name, or the key's project permissions.".into()
+    } else {
+        format!("a test request failed: {text}")
+    }
+}
+
+/// OpenRouter's `/key` reply: a key with its own spending limit used up.
+fn openrouter_key_warning(json: &Value) -> Option<String> {
+    let remaining = json["data"]["limit_remaining"].as_f64()?;
+    (remaining <= 0.0).then(|| {
+        "this key's spending limit at OpenRouter is used up. Raise it at openrouter.ai/settings/keys.".into()
+    })
+}
+
+/// OpenRouter's `/credits` reply: an account with nothing left to spend.
+/// (Free models still work then, but none of Splashdown's defaults are.)
+fn openrouter_credit_warning(json: &Value) -> Option<String> {
+    let data = &json["data"];
+    let left = data["total_credits"].as_f64()? - data["total_usage"].as_f64()?;
+    (left <= 0.0).then(|| {
+        "this OpenRouter account has no credit. Add some at openrouter.ai/settings/credits (a few dollars lasts months).".into()
+    })
+}
+
 pub(crate) fn truncate(s: &str, max: usize) -> String {
     match s.char_indices().nth(max) {
         Some((i, _)) => format!("{}…", &s[..i]),
@@ -396,6 +543,32 @@ mod tests {
             events.extend(lines.push(line));
         }
         assert_eq!(events, ["{\"a\":1}", "two\nlines", "[DONE]"]);
+    }
+
+    #[test]
+    fn credit_and_bad_key_replies_are_recognized() {
+        assert!(rejected_key(
+            reqwest::StatusCode::BAD_REQUEST,
+            r#"[{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT"}}]"#
+        ));
+        assert!(!rejected_key(reqwest::StatusCode::BAD_REQUEST, "bad model"));
+        assert!(out_of_credit(
+            "You exceeded your current quota, please check your plan and billing details."
+        ));
+        assert!(out_of_credit("Insufficient credits"));
+        assert!(!out_of_credit("Rate limit reached for requests"));
+    }
+
+    #[test]
+    fn openrouter_warns_when_nothing_is_left() {
+        let key = |limit: Value| serde_json::json!({ "data": { "limit_remaining": limit } });
+        assert!(openrouter_key_warning(&key(serde_json::json!(0.0))).is_some());
+        assert!(openrouter_key_warning(&key(serde_json::json!(3.5))).is_none());
+        assert!(openrouter_key_warning(&key(Value::Null)).is_none());
+        let credits = |total: f64, used: f64| serde_json::json!({ "data": { "total_credits": total, "total_usage": used } });
+        assert!(openrouter_credit_warning(&credits(0.0, 0.0)).is_some());
+        assert!(openrouter_credit_warning(&credits(10.0, 10.0)).is_some());
+        assert!(openrouter_credit_warning(&credits(10.0, 2.0)).is_none());
     }
 
     #[test]

@@ -8,7 +8,10 @@
 const SUGGESTIONS = {
   stt: {
     openai: ["gpt-4o-mini-transcribe", "gpt-4o-transcribe", "whisper-1"],
-    openrouter: ["google/gemini-3.1-flash-lite", "google/gemini-2.5-flash-lite"],
+    openrouter: ["microsoft/mai-transcribe-2.5", "mistralai/voxtral-mini-transcribe-3-0", "openai/gpt-transcribe", "google/gemini-3.1-flash-lite"],
+    groq: ["whisper-large-v3-turbo", "whisper-large-v3"],
+    gemini: ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite"],
+    custom: ["whisper-1", "Systran/faster-whisper-large-v3"],
   },
   ai: {
     openai: ["gpt-4.1-mini", "gpt-4.1-nano"],
@@ -18,16 +21,37 @@ const SUGGESTIONS = {
       "openai/gpt-4.1-mini",
     ],
     anthropic: ["claude-haiku-5-5", "claude-sonnet-5-5"],
+    groq: ["openai/gpt-oss-120b", "openai/gpt-oss-20b"],
+    gemini: ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite"],
     custom: ["qwen2.5:3b", "llama3.2:3b"],
   },
 };
 
+/** Each key: its name as shown, what it's for, and what to know before
+ *  getting one. */
 const KEY_INFO = {
-  openai: { label: "OpenAI", help: "Speech-to-text and cleanup · platform.openai.com" },
-  openrouter: { label: "OpenRouter", help: "One key, many models · openrouter.ai" },
-  anthropic: { label: "Anthropic", help: "Claude, for cleanup only (no speech-to-text) · platform.claude.com" },
-  custom: { label: "Local server key", help: "Only if your local server needs one" },
+  openrouter: { label: "OpenRouter", help: "One key, many models: speech to text and cleanup", note: "Needs a few dollars of credit at OpenRouter, which lasts months." },
+  openai: { label: "OpenAI", help: "Speech to text and cleanup", note: "Needs prepaid credit on your OpenAI account; a few dollars lasts months." },
+  anthropic: { label: "Anthropic", help: "Claude, for cleanup (Anthropic has no speech to text)", note: "Needs prepaid credit on your Anthropic account." },
+  groq: { label: "Groq", help: "The fastest and cheapest speech to text (Whisper), and cleanup", note: "Has a free tier to start with." },
+  gemini: { label: "Google Gemini", help: "Speech to text and cleanup", note: "On the free tier, Google uses what you send to improve its products; on a paid account it doesn't." },
+  custom: { label: "Server key", help: "Only if your server needs one" },
+  "custom-speech": { label: "Server key", help: "Only if your server needs one" },
 };
+
+/** The key each provider needs, by its value in the menus. */
+const PROVIDER_KEY = { openai: "openai", openrouter: "openrouter", anthropic: "anthropic", groq: "groq", gemini: "gemini" };
+
+/** What "Using now" calls each key's service. */
+const SERVICE_NAME = { openai: "OpenAI", openrouter: "OpenRouter", anthropic: "Anthropic", groq: "Groq", gemini: "Google Gemini" };
+
+function keyStatus(name) {
+  return state.keys.find((k) => k.name === name);
+}
+
+function hasKey(name) {
+  return !!keyStatus(name)?.source;
+}
 
 function renderProviders() {
   const s = state.settings;
@@ -36,25 +60,37 @@ function renderProviders() {
   err.hidden = !state.engine_error;
   err.textContent = state.engine_error ? `Dictation isn't ready: ${state.engine_error}` : "";
   renderKeys();
+  markNeedsKey($("stt-provider"));
+  markNeedsKey($("ai-provider"));
 
   renderAppleOptions();
   setValue($("stt-provider"), s.speech.provider);
-  const local = s.speech.provider === "whisper-local";
-  $("stt-model-row").hidden = local || s.speech.provider === "auto" || s.speech.provider === "apple";
+  const stt = s.speech.provider;
+  const local = stt === "whisper-local";
+  $("stt-model-row").hidden = local || stt === "auto" || stt === "apple";
   setValue($("stt-model"), local ? "" : s.speech.model);
-  $("stt-model").placeholder = defaultModel("stt", s.speech.provider);
-  fillList("stt-models", SUGGESTIONS.stt[s.speech.provider]);
+  $("stt-model").placeholder = defaultModel("stt", stt);
+  fillList("stt-models", SUGGESTIONS.stt[stt]);
+  $("stt-url-row").hidden = stt !== "custom";
+  setValue($("stt-url"), s.speech.base_url);
+  inlineKey($("stt-key"), PROVIDER_KEY[stt]);
+  customKey($("stt-custom-key"), stt === "custom" ? "custom-speech" : null, "stt-url");
+  $("stt-gemini-note").hidden = stt !== "gemini";
   renderLocalSpeech(local);
   renderAppleSpeech();
   $("resolved-speech").textContent = resolved(state.resolved_speech);
 
-  setValue($("ai-provider"), s.ai.provider);
-  $("ai-url-row").hidden = s.ai.provider !== "custom";
+  const ai = s.ai.provider;
+  setValue($("ai-provider"), ai);
+  $("ai-url-row").hidden = ai !== "custom";
   setValue($("ai-url"), s.ai.base_url);
-  $("ai-model-row").hidden = ["auto", "off", "apple", "local"].includes(s.ai.provider);
+  inlineKey($("ai-key"), PROVIDER_KEY[ai]);
+  customKey($("ai-custom-key"), ai === "custom" ? "custom" : null, "ai-url");
+  $("ai-model-row").hidden = ["auto", "off", "apple", "local"].includes(ai);
+  $("ai-gemini-note").hidden = ai !== "gemini" || stt === "gemini";
   renderLocalModels();
   const aiNote = $("apple-ai-note");
-  aiNote.hidden = s.ai.provider !== "apple";
+  aiNote.hidden = ai !== "apple";
   aiNote.querySelector("small").textContent = state.apple?.language_model
     ? "Free and private. Good at cleanup; less reliable than the cloud models at following longer instructions."
     : `Not available: ${state.apple?.language_model_detail ?? "needs a Mac with Apple Intelligence"}.`;
@@ -65,13 +101,26 @@ function renderProviders() {
   $("ai-route").checked = routing;
   const cloud = state.resolved_instructions?.split(" · ")[0];
   $("ai-route-note").textContent = routing && !state.resolved_instructions
-    ? "Not in use: needs cleanup on this computer, an OpenAI or OpenRouter key, and local-only mode off"
+    ? "Not in use: needs cleanup on this computer, a cloud key, and local-only mode off"
     : `Plain dictation stays on this computer. Spoken instructions (“format as an email”) and edits of selected text go to ${cloud ?? "your cloud provider"}, which follows them more reliably.`;
   renderAskWeb();
   setValue($("ai-model"), s.ai.model);
-  $("ai-model").placeholder = defaultModel("ai", s.ai.provider);
-  fillList("ai-models", SUGGESTIONS.ai[s.ai.provider]);
+  $("ai-model").placeholder = defaultModel("ai", ai);
+  fillList("ai-models", SUGGESTIONS.ai[ai]);
   $("resolved-ai").textContent = resolved(state.resolved_ai);
+  showModelCheck("stt");
+  showModelCheck("ai");
+}
+
+/** Marks the providers in a menu whose key isn't saved: "OpenAI · needs a
+ *  key". */
+function markNeedsKey(select) {
+  for (const option of select.options) {
+    const key = PROVIDER_KEY[option.value];
+    if (!key) continue;
+    option.dataset.name ??= option.textContent;
+    option.textContent = hasKey(key) ? option.dataset.name : `${option.dataset.name} · needs a key`;
+  }
 }
 
 /** "Let Ask look things up on the web", and a quiet line under it when
@@ -99,8 +148,8 @@ function resolved(r) {
 function defaultModel(kind, provider) {
   const d = state.defaults;
   const map = kind === "stt"
-    ? { openai: d.openai_stt, openrouter: d.openrouter_stt }
-    : { openai: d.openai_ai, openrouter: d.openrouter_ai, anthropic: d.anthropic_ai, custom: "e.g. qwen2.5:3b" };
+    ? { openai: d.openai_stt, openrouter: d.openrouter_stt, groq: d.groq_stt, gemini: d.gemini_stt, custom: "e.g. whisper-1" }
+    : { openai: d.openai_ai, openrouter: d.openrouter_ai, anthropic: d.anthropic_ai, groq: d.groq_ai, gemini: d.gemini_ai, custom: "e.g. qwen2.5:3b" };
   const m = map[provider];
   return m ? (provider === "custom" ? m : `${m} (default)`) : "";
 }
@@ -111,70 +160,239 @@ function fillList(id, items = []) {
 
 // ---------------------------------------------------------------- API keys
 
+/** The keys saved for cloud services, each with what it's used for now. */
 function renderKeys() {
   $("keys-where").textContent = state.platform === "macos" ? "stored in your Keychain" : "stored in Windows Credential Manager";
   const host = $("keys");
-  // Not while a key is being typed or pasted in.
-  if (typingTextIn(host)) return;
   host.replaceChildren(
-    ...state.keys.map((k) => {
-      const info = KEY_INFO[k.name];
-      const row = document.createElement("div");
-      row.className = "row key-row";
-      row.innerHTML = `
-        <span class="lbl">${info.label}<small>${info.help}</small></span>
-        <span class="state"></span>
-        <input type="password" placeholder="${k.source ? "Replace key…" : "Paste key…"}" autocomplete="off" spellcheck="false">
-        <button class="btn primary">Save</button>`;
-      const badge = document.createElement("span");
-      if (k.source === "keychain") {
-        badge.className = "badge ok";
-        badge.textContent = `Saved · …${k.hint}`;
-      } else if (k.source === "environment") {
-        badge.className = "badge muted";
-        badge.textContent = `From .env · …${k.hint}`;
-        badge.title = "Set by an environment variable or .env.local, which overrides a saved key";
-      }
-      const stateEl = row.querySelector(".state");
-      if (k.source) stateEl.append(badge);
-      if (k.source === "keychain") {
-        const remove = document.createElement("button");
-        remove.className = "btn danger";
-        remove.textContent = "Remove";
-        remove.onclick = () => removeKey(k.name);
-        stateEl.append(remove);
-      }
-      const input = row.querySelector("input");
-      input.setAttribute("aria-label", `${info.label} API key`);
-      const save = row.querySelector("button.primary");
-      save.setAttribute("aria-label", `Verify and save ${info.label} key`);
-      const submit = () => saveKey(k.name, input, save);
-      save.onclick = submit;
-      input.onkeydown = (e) => e.key === "Enter" && submit();
-      return row;
-    })
+    ...state.keys
+      .filter((k) => k.source && SERVICE_NAME[k.name])
+      .map((k) => {
+        const row = document.createElement("div");
+        row.className = "row key-row";
+        const lbl = document.createElement("span");
+        lbl.className = "lbl";
+        lbl.textContent = KEY_INFO[k.name].label;
+        const small = document.createElement("small");
+        small.textContent = usedFor(k.name);
+        lbl.append(small);
+        const st = document.createElement("span");
+        st.className = "state";
+        if (k.source === "keychain") {
+          st.append(badge(`Saved · …${k.hint}`, "ok"));
+          const remove = button("Remove", () => removeKey(k.name), "btn danger");
+          remove.setAttribute("aria-label", `Remove the ${KEY_INFO[k.name].label} key`);
+          st.append(remove);
+        } else {
+          const b = badge(`From .env · …${k.hint}`, "muted");
+          b.title = "Set by an environment variable or .env.local, which overrides a saved key";
+          st.append(b);
+        }
+        row.append(lbl, st);
+        return row;
+      }),
   );
 }
 
-async function saveKey(name, input, btn) {
+/** What a key's service does now: "Used for speech to text and cleanup". */
+function usedFor(name) {
+  const service = SERVICE_NAME[name];
+  const uses = [];
+  const by = (r) => (r && "Ok" in r ? r.Ok : r)?.split?.(" · ")[0];
+  if (by(state.resolved_speech) === service) uses.push("speech to text");
+  if (by(state.resolved_ai) === service) uses.push("cleanup");
+  else if (state.resolved_instructions?.split(" · ")[0] === service) uses.push("spoken instructions");
+  if (!uses.length) return `Not in use: choose ${service} below to use it`;
+  return `Used for ${uses.join(" and ")}`;
+}
+
+// "Add a key": one field for any service's key, told apart by how it starts.
+$("key-new").addEventListener("input", () => {
+  $("key-new-save").hidden = !$("key-new").value.trim();
+});
+$("key-new").addEventListener("keydown", (e) => e.key === "Enter" && addKey());
+$("key-new-save").addEventListener("click", addKey);
+$("key-which").addEventListener("change", () => $("key-new").value.trim() && addKey());
+
+async function addKey() {
+  const input = $("key-new");
+  const which = $("key-which");
+  if (!input.value.trim()) return input.focus();
+  try {
+    await saveKey(which.value || null, input, $("key-new-save"));
+    which.hidden = true;
+    which.value = "";
+    $("key-new-save").hidden = true;
+  } catch (e) {
+    if (String(e) === "which-service") {
+      which.hidden = false;
+      which.focus();
+      toast("Choose which service the key is from");
+    }
+  }
+}
+
+/** Under a provider menu: the key it needs, when none is saved, with where
+ *  to get one. */
+function inlineKey(host, name) {
+  if (!name || hasKey(name)) return host.replaceChildren();
+  if (typingTextIn(host)) return;
+  const info = KEY_INFO[name];
+  host.replaceChildren(keyEntryRow(name, `${info.label} API key`, `${info.help}. ${info.note}`, true));
+}
+
+/** A custom server's optional key, beside its address. */
+function customKey(host, name, urlId) {
+  if (!name) return host.replaceChildren();
+  if (typingTextIn(host)) return;
+  const key = keyStatus(name);
+  if (key?.source) {
+    const row = document.createElement("div");
+    row.className = "row key-row";
+    row.innerHTML = `<span class="lbl">Server key</span><span class="state"></span>`;
+    const st = row.querySelector(".state");
+    if (key.source === "keychain") {
+      st.append(badge(`Saved · …${key.hint}`, "ok"), button("Remove", () => removeKey(name), "btn danger"));
+    } else {
+      st.append(badge(`From .env · …${key.hint}`, "muted"));
+    }
+    return host.replaceChildren(row);
+  }
+  host.replaceChildren(keyEntryRow(name, "Server key", "Only if your server needs one", false, urlId));
+}
+
+/** A row to paste one service's key into: Save shows once there's text;
+ *  `link` adds Get a key. `urlId` is the address field a custom server's
+ *  key is checked against. */
+function keyEntryRow(name, title, help, link, urlId) {
+  const row = document.createElement("div");
+  row.className = "row key-row";
+  const lbl = document.createElement("span");
+  lbl.className = "lbl";
+  lbl.textContent = title;
+  const small = document.createElement("small");
+  small.textContent = help;
+  lbl.append(small);
+  const st = document.createElement("span");
+  st.className = "key-entry";
+  const input = document.createElement("input");
+  input.type = "password";
+  input.placeholder = "Paste key…";
+  input.autocomplete = "off";
+  input.spellcheck = false;
+  input.setAttribute("aria-label", title);
+  const save = button("Save", () => submit(), "btn primary");
+  save.hidden = true;
+  save.setAttribute("aria-label", `Check and save the ${title}`);
+  const submit = () => {
+    if (!input.value.trim()) return input.focus();
+    saveKey(name, input, save, urlId && $(urlId).value.trim()).catch(() => {});
+  };
+  input.oninput = () => (save.hidden = !input.value.trim());
+  input.onkeydown = (e) => e.key === "Enter" && submit();
+  if (link) st.append(button("Get a key", () => call("open_key_page", { provider: name }), "btn"));
+  st.append(input, save);
+  row.append(lbl, st);
+  return row;
+}
+
+/** Checks and saves a key, then says what it changed. Rethrows the error
+ *  (shown already) for callers that do more with it. */
+async function saveKey(name, input, btn, baseUrl) {
   const value = input.value.trim();
   if (!value) return input.focus();
+  const before = {
+    speech: state.speech_destination,
+    speechProvider: state.settings.speech.provider,
+    speechLabel: resolvedName(state.resolved_speech),
+    ai: resolvedName(state.resolved_ai),
+  };
   btn.disabled = true;
+  const label = btn.textContent;
   btn.textContent = "Checking…";
   try {
-    const r = await invoke("save_key", { name, value });
+    const r = await invoke("save_key", { name, value, baseUrl: baseUrl || null });
     state = r.state;
+    input.value = "";
     // Saved with Return, the field still has the keyboard, and the keys
     // aren't redrawn while one is being typed in: it's done with now.
     input.blur();
     render();
-    toast(r.engine_error ? `Key saved — but dictation isn't ready: ${r.engine_error}` : "Key verified and saved");
+    explainKey(r, before);
   } catch (e) {
-    toast(String(e), true);
+    if (String(e) !== "which-service") toast(String(e), true);
+    throw e;
+  } finally {
     btn.disabled = false;
-    btn.textContent = "Save";
+    btn.textContent = label;
   }
 }
+
+function resolvedName(r) {
+  return r && "Ok" in r ? r.Ok.split(" · ")[0] : null;
+}
+
+/** After a key is saved: what it changed, in a line that stays until
+ *  dismissed. Speech that was on this computer and now goes to the cloud
+ *  is said plainly, with a button to keep it here. */
+function explainKey(r, before) {
+  const service = SERVICE_NAME[r.name] ?? "The server";
+  const speechNow = resolvedName(state.resolved_speech);
+  const aiNow = resolvedName(state.resolved_ai);
+  let text;
+  let action = null;
+  if (r.warning) {
+    showKeyNote(`${service}'s key is saved, but ${r.warning}`, "warn");
+    return;
+  }
+  if (r.engine_error) {
+    showKeyNote(`Key saved — but dictation isn't ready: ${r.engine_error}`, "warn");
+    return;
+  }
+  const speechMoved = before.speech === "local" && state.speech_destination === "cloud";
+  const tasks = [];
+  if (speechNow === service && before.speechLabel !== service) tasks.push("turns your speech into text");
+  if (aiNow === service && before.ai !== service) tasks.push("tidies up your words");
+  if (tasks.length) {
+    text = `Key saved. ${service} now ${tasks.join(" and ")}.`;
+    if (speechMoved) {
+      text += " Your voice is sent to it instead of staying on this computer.";
+      const keep = before.speechLabel === "Apple on-device" ? "apple" : "whisper-local";
+      action = {
+        label: "Keep speech on this computer",
+        run: () => {
+          const s = collect();
+          s.speech.provider = keep;
+          s.speech.model = null;
+          save(s);
+        },
+      };
+    }
+  } else if (usedFor(r.name).startsWith("Not in use")) {
+    text = `Key saved. To use it, choose ${service} as a provider below.`;
+  } else {
+    text = "Key saved.";
+  }
+  showKeyNote(text, "ok", action);
+}
+
+function showKeyNote(text, kind, action = null) {
+  const note = $("key-note");
+  note.className = `banner ${kind}`;
+  $("key-note-text").textContent = text;
+  const btn = $("key-note-action");
+  btn.hidden = !action;
+  if (action) {
+    btn.textContent = action.label;
+    btn.onclick = () => {
+      action.run();
+      note.hidden = true;
+    };
+  }
+  note.hidden = false;
+}
+
+$("key-note-close").addEventListener("click", () => ($("key-note").hidden = true));
 
 async function removeKey(name) {
   try {
@@ -187,17 +405,99 @@ async function removeKey(name) {
   }
 }
 
+document.querySelectorAll("[data-key-page]").forEach((b) =>
+  b.addEventListener("click", () => call("open_key_page", { provider: b.dataset.keyPage })),
+);
+
+document.querySelectorAll("[data-fill-url]").forEach((b) =>
+  b.addEventListener("click", () => {
+    $("ai-url").value = b.dataset.fillUrl;
+    $("ai-url").dispatchEvent(new Event("change"));
+  }),
+);
+
+// ---------------------------------------------------------------- does the model work?
+
+/** The last check of each step's model: { key, ok, text }, where `key` is
+ *  what was checked (provider, model, address), so a change shows nothing
+ *  until it's checked again. */
+const modelChecks = { stt: null, ai: null };
+
+/** Which settings a step's check depends on. */
+function checkKey(step) {
+  const s = state.settings;
+  return step === "stt"
+    ? `${s.speech.provider}|${s.speech.model ?? ""}|${s.speech.base_url ?? ""}|${resolved(state.resolved_speech)}`
+    : `${s.ai.provider}|${s.ai.model ?? ""}|${s.ai.base_url ?? ""}|${resolved(state.resolved_ai)}`;
+}
+
+/** A step whose provider is in the cloud or on a custom server, where a
+ *  model's name is typed. */
+function checkable(step) {
+  const p = step === "stt" ? state.settings.speech.provider : state.settings.ai.provider;
+  const r = step === "stt" ? state.resolved_speech : state.resolved_ai;
+  return "Ok" in r && ["openai", "openrouter", "anthropic", "groq", "gemini", "custom"].includes(p);
+}
+
+async function checkModel(step) {
+  if (!checkable(step)) return;
+  const key = checkKey(step);
+  modelChecks[step] = { key, ok: null, text: "Checking that it works…" };
+  showModelCheck(step);
+  let check;
+  try {
+    const ms = await invoke("check_model", { step: step === "stt" ? "speech" : "ai" });
+    check = { key, ok: true, text: `✓ Works (answered in ${ms})` };
+  } catch (e) {
+    check = { key, ok: false, text: `Didn't work: ${e}` };
+  }
+  // Only if nothing changed while it was checked.
+  if (checkKey(step) === key) modelChecks[step] = check;
+  showModelCheck(step);
+}
+
+function showModelCheck(step) {
+  const el = $(`${step}-model-check`);
+  const check = modelChecks[step];
+  const current = check && check.key === checkKey(step);
+  el.hidden = !current;
+  if (!current) return;
+  el.textContent = check.text;
+  el.classList.toggle("warn-text", check.ok === false);
+  el.classList.toggle("ok-text", check.ok === true);
+}
+
+/** After a setting is saved (main.js): a new provider, model or address is
+ *  tried, so a mistyped model name shows here rather than at the next
+ *  dictation. */
+function settingChanged(el) {
+  if (["stt-provider", "stt-model", "stt-url"].includes(el.id)) checkModel("stt");
+  if (["ai-provider", "ai-model", "ai-url"].includes(el.id)) checkModel("ai");
+}
+
 // ---------------------------------------------------------------- local speech
 
 /** The speech models that run on this computer (Nemotron, Parakeet, Whisper),
  *  downloaded when chosen. */
+let allSpeechModels = false;
+
 function renderLocalSpeech(visible) {
   const host = $("local-speech-models");
   host.hidden = !visible;
+  $("more-speech-row").hidden = !visible;
   if (!visible) return host.replaceChildren();
   const selected = state.settings.speech.model ?? state.defaults.local_speech;
+  // The recommended model, the one chosen, and any downloaded or
+  // downloading; the rest behind "More models".
+  const shown = state.speech_models.filter(
+    (m) => allSpeechModels || m.id === selected || m.id === state.defaults.local_speech || m.downloaded || downloadPct(m.id) !== undefined,
+  );
+  const hidden = state.speech_models.length - shown.length;
+  const more = $("more-speech");
+  $("more-speech-row").hidden = !hidden && !allSpeechModels;
+  more.textContent = allSpeechModels ? "Fewer models" : `More models (${hidden})…`;
   host.replaceChildren(
-    ...state.speech_models.map((m) => {
+    ...shown.map((m) => {
       const row = document.createElement("div");
       row.className = "row";
       row.dataset.model = m.id;
@@ -231,6 +531,11 @@ function renderLocalSpeech(visible) {
     })
   );
 }
+
+$("more-speech").addEventListener("click", () => {
+  allSpeechModels = !allSpeechModels;
+  renderLocalSpeech(true);
+});
 
 /** While the chosen model loads, look again every second, so "Loading…"
  *  turns into "In use" when it's ready. Only this list is redrawn, so
@@ -384,7 +689,7 @@ function renderLocalModels() {
           const secs = s.ai.local_ms / 1000;
           const slow = s.ai.local_ms > 5000;
           row.querySelector("small").append(
-            ` On this computer it tidies up a dictation in about ${secs < 10 ? secs.toFixed(1) : Math.round(secs)} s${slow ? ", which is slow: a cloud key (OpenRouter, OpenAI or Anthropic) is much quicker." : "."}`,
+            ` On this computer it tidies up a dictation in about ${secs < 10 ? secs.toFixed(1) : Math.round(secs)} s${slow ? ", which is slow: a cloud key (OpenRouter, Groq, OpenAI, Anthropic or Gemini) is much quicker." : "."}`,
           );
         }
         else st.append(button("Use", () => chooseLocalModel(m.id)));

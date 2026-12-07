@@ -34,7 +34,7 @@ impl Settings {
         let mut local = self.clone();
         local.speech = SpeechSettings {
             provider,
-            model: None,
+            ..SpeechSettings::default()
         };
         local.choose_speech(secrets, on_device)
     }
@@ -53,27 +53,57 @@ impl Settings {
             }
             SpeechProvider::Auto if local_only && on_device.apple_speech => SpeechProvider::Apple,
             SpeechProvider::Auto if local_only => SpeechProvider::WhisperLocal,
-            SpeechProvider::Openai | SpeechProvider::Openrouter if local_only => {
+            SpeechProvider::Openai
+            | SpeechProvider::Openrouter
+            | SpeechProvider::Groq
+            | SpeechProvider::Gemini
+                if local_only =>
+            {
                 return Err(ResolveError::LocalOnly("cloud speech-to-text"));
+            }
+            SpeechProvider::Custom
+                if local_only && !self.speech.base_url.as_deref().is_some_and(is_local_url) =>
+            {
+                return Err(ResolveError::LocalOnly("a server on another computer"));
             }
             SpeechProvider::Auto if secrets.openai.is_some() => SpeechProvider::Openai,
             SpeechProvider::Auto if secrets.openrouter.is_some() => SpeechProvider::Openrouter,
+            SpeechProvider::Auto if secrets.groq.is_some() => SpeechProvider::Groq,
+            SpeechProvider::Auto if secrets.gemini.is_some() => SpeechProvider::Gemini,
             SpeechProvider::Auto if on_device.local_speech => SpeechProvider::WhisperLocal,
             SpeechProvider::Auto if on_device.apple_speech => SpeechProvider::Apple,
             SpeechProvider::Auto => SpeechProvider::WhisperLocal,
             p => p,
         };
         require_key(provider_key_need_speech(provider), secrets)?;
-        let model = self.speech.model.clone().unwrap_or_else(|| {
-            match provider {
+        let base_url = if provider == SpeechProvider::Custom {
+            match self.speech.base_url.as_deref().map(str::trim) {
+                Some(url) if !url.is_empty() => Some(url.to_string()),
+                _ => return Err(ResolveError::CustomSpeechNeedsAddress),
+            }
+        } else {
+            None
+        };
+        let model = match (&self.speech.model, provider) {
+            (Some(m), _) => m.clone(),
+            (None, SpeechProvider::Custom) => return Err(ResolveError::CustomNeedsModel),
+            (None, p) => match p {
                 SpeechProvider::Openai => defaults::OPENAI_STT,
                 SpeechProvider::Openrouter => defaults::OPENROUTER_STT,
+                SpeechProvider::Groq => defaults::GROQ_STT,
+                SpeechProvider::Gemini => defaults::GEMINI_STT,
                 SpeechProvider::WhisperLocal => defaults::LOCAL_SPEECH,
-                SpeechProvider::Apple | SpeechProvider::Auto => defaults::SYSTEM_MODEL,
+                SpeechProvider::Apple | SpeechProvider::Auto | SpeechProvider::Custom => {
+                    defaults::SYSTEM_MODEL
+                }
             }
-            .to_string()
-        });
-        Ok(SpeechChoice { provider, model })
+            .to_string(),
+        };
+        Ok(SpeechChoice {
+            provider,
+            model,
+            base_url,
+        })
     }
 
     pub fn resolve_ai(&self, secrets: &Secrets) -> Result<Option<AiChoice>, ResolveError> {
@@ -122,7 +152,13 @@ impl Settings {
             AiProvider::Auto if local_only && on_device.local_model => AiProvider::Local,
             AiProvider::Auto if local_only && on_device.apple_language_model => AiProvider::Apple,
             AiProvider::Auto if local_only => return Ok(None),
-            AiProvider::Openai | AiProvider::Openrouter | AiProvider::Anthropic if local_only => {
+            AiProvider::Openai
+            | AiProvider::Openrouter
+            | AiProvider::Anthropic
+            | AiProvider::Groq
+            | AiProvider::Gemini
+                if local_only =>
+            {
                 return Err(ResolveError::LocalOnly("a cloud AI provider"));
             }
             AiProvider::Custom
@@ -139,6 +175,8 @@ impl Settings {
             AiProvider::Auto if secrets.openai.is_some() => AiProvider::Openai,
             AiProvider::Auto if secrets.openrouter.is_some() => AiProvider::Openrouter,
             AiProvider::Auto if secrets.anthropic.is_some() => AiProvider::Anthropic,
+            AiProvider::Auto if secrets.groq.is_some() => AiProvider::Groq,
+            AiProvider::Auto if secrets.gemini.is_some() => AiProvider::Gemini,
             AiProvider::Auto if on_device.local_model => AiProvider::Local,
             AiProvider::Auto if on_device.apple_language_model => AiProvider::Apple,
             AiProvider::Auto | AiProvider::Off => return Ok(None),
@@ -150,6 +188,8 @@ impl Settings {
             (AiProvider::Openai, None) => defaults::OPENAI_AI.into(),
             (AiProvider::Openrouter, None) => defaults::OPENROUTER_AI.into(),
             (AiProvider::Anthropic, None) => defaults::ANTHROPIC_AI.into(),
+            (AiProvider::Groq, None) => defaults::GROQ_AI.into(),
+            (AiProvider::Gemini, None) => defaults::GEMINI_AI.into(),
             (AiProvider::Local, None) => defaults::LOCAL_AI.into(),
             (AiProvider::Custom, None) => return Err(ResolveError::CustomNeedsModel),
             (_, None) => defaults::SYSTEM_MODEL.into(),
@@ -198,6 +238,10 @@ impl Settings {
             AiProvider::Openrouter
         } else if secrets.anthropic.is_some() {
             AiProvider::Anthropic
+        } else if secrets.groq.is_some() {
+            AiProvider::Groq
+        } else if secrets.gemini.is_some() {
+            AiProvider::Gemini
         } else {
             return None;
         };
@@ -227,12 +271,17 @@ pub enum Destination {
 pub struct SpeechChoice {
     pub provider: SpeechProvider,
     pub model: String,
+    /// The server's address, for `SpeechProvider::Custom`.
+    pub base_url: Option<String>,
 }
 
 impl SpeechChoice {
     pub fn destination(&self) -> Destination {
         match self.provider {
             SpeechProvider::WhisperLocal | SpeechProvider::Apple => Destination::Local,
+            SpeechProvider::Custom if self.base_url.as_deref().is_some_and(is_local_url) => {
+                Destination::Local
+            }
             _ => Destination::Cloud,
         }
     }
@@ -261,10 +310,14 @@ impl AiChoice {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ResolveError {
-    #[error("{0} needs an API key (set {1})")]
+    /// The provider, and the environment variable that can hold its key
+    /// instead of the keychain.
+    #[error("{0} needs an API key: add one in Settings → AI Models")]
     MissingKey(&'static str, &'static str),
-    #[error("the custom AI provider needs a model name")]
+    #[error("the custom server needs a model name")]
     CustomNeedsModel,
+    #[error("the custom speech-to-text server needs an address")]
+    CustomSpeechNeedsAddress,
     #[error("local-only mode is on, so {0} can't be used")]
     LocalOnly(&'static str),
     #[error(
@@ -324,12 +377,16 @@ pub(super) enum KeyNeed {
     OpenAi,
     OpenRouter,
     Anthropic,
+    Groq,
+    Gemini,
 }
 
 pub(super) fn provider_key_need_speech(p: SpeechProvider) -> KeyNeed {
     match p {
         SpeechProvider::Openai => KeyNeed::OpenAi,
         SpeechProvider::Openrouter => KeyNeed::OpenRouter,
+        SpeechProvider::Groq => KeyNeed::Groq,
+        SpeechProvider::Gemini => KeyNeed::Gemini,
         _ => KeyNeed::None,
     }
 }
@@ -339,6 +396,8 @@ pub(super) fn provider_key_need_ai(p: AiProvider) -> KeyNeed {
         AiProvider::Openai => KeyNeed::OpenAi,
         AiProvider::Openrouter => KeyNeed::OpenRouter,
         AiProvider::Anthropic => KeyNeed::Anthropic,
+        AiProvider::Groq => KeyNeed::Groq,
+        AiProvider::Gemini => KeyNeed::Gemini,
         _ => KeyNeed::None,
     }
 }
@@ -353,6 +412,12 @@ pub(super) fn require_key(need: KeyNeed, secrets: &Secrets) -> Result<(), Resolv
         }
         KeyNeed::Anthropic if secrets.anthropic.is_none() => {
             Err(ResolveError::MissingKey("Anthropic", "ANTHROPIC_API_KEY"))
+        }
+        KeyNeed::Groq if secrets.groq.is_none() => {
+            Err(ResolveError::MissingKey("Groq", "GROQ_API_KEY"))
+        }
+        KeyNeed::Gemini if secrets.gemini.is_none() => {
+            Err(ResolveError::MissingKey("Google Gemini", "GEMINI_API_KEY"))
         }
         _ => Ok(()),
     }

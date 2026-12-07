@@ -394,7 +394,23 @@
 
       <div class="group">
         <div class="gh">API keys <span class="gh-note" id="keys-where">stored in your Keychain</span></div>
+        <div class="row key-add">
+          <span class="lbl">Add a key<small>From OpenRouter, OpenAI, Anthropic, Groq or Google Gemini: which one is told from the key. Get one: <button class="link" data-key-page="openrouter">OpenRouter</button> · <button class="link" data-key-page="openai">OpenAI</button> · <button class="link" data-key-page="anthropic">Anthropic</button> · <button class="link" data-key-page="groq">Groq</button> · <button class="link" data-key-page="gemini">Gemini</button></small></span>
+          <span class="key-entry">
+            <select id="key-which" aria-label="Which service the key is from" hidden>
+              <option value="">Which service is it from?</option>
+              <option value="openrouter">OpenRouter</option>
+              <option value="openai">OpenAI</option>
+              <option value="anthropic">Anthropic</option>
+              <option value="groq">Groq</option>
+              <option value="gemini">Google Gemini</option>
+            </select>
+            <input id="key-new" type="password" placeholder="Paste an API key…" autocomplete="off" spellcheck="false" aria-label="API key">
+            <button class="btn primary" id="key-new-save" hidden>Save</button>
+          </span>
+        </div>
         <div id="keys"></div>
+        <div class="banner" id="key-note" hidden><span id="key-note-text"></span> <button class="btn" id="key-note-action" hidden></button> <button class="link" id="key-note-close">Dismiss</button></div>
       </div>
 
       <div class="group">
@@ -402,16 +418,25 @@
         <label class="row"><span class="lbl">Provider</span>
           <select id="stt-provider" data-setting>
             <option value="auto">Automatic</option>
-            <option value="openai">OpenAI</option>
-            <option value="openrouter">OpenRouter</option>
             <option value="whisper-local">On this computer (private, free)</option>
             <option value="apple">Apple on-device (private, built into macOS)</option>
+            <option value="openai">OpenAI</option>
+            <option value="openrouter">OpenRouter</option>
+            <option value="groq">Groq</option>
+            <option value="gemini">Google Gemini</option>
+            <option value="custom">Custom server (OpenAI-compatible)</option>
           </select></label>
+        <div id="stt-key"></div>
         <div id="apple-speech"></div>
-        <label class="row" id="stt-model-row"><span class="lbl">Model</span>
+        <label class="row" id="stt-url-row" hidden><span class="lbl">Server address<small>Anything with OpenAI's /audio/transcriptions: a Whisper server on this computer, or a cloud service</small></span>
+          <input id="stt-url" type="text" placeholder="http://localhost:8000/v1" data-setting spellcheck="false"></label>
+        <div id="stt-custom-key"></div>
+        <label class="row" id="stt-model-row"><span class="lbl">Model<small class="model-check" id="stt-model-check" hidden></small></span>
           <input id="stt-model" type="text" list="stt-models" data-setting spellcheck="false">
           <datalist id="stt-models"></datalist></label>
+        <div class="row note-row" id="stt-gemini-note" hidden><span class="lbl"><small class="warn-text">On Google's free tier, what you send is used to improve Google's products. A key on a paid account isn't used that way.</small></span></div>
         <div id="local-speech-models"></div>
+        <div class="row note-row" id="more-speech-row" hidden><button class="link" id="more-speech"></button></div>
         <div class="row note-row"><span class="lbl"><small>Using now: <b id="resolved-speech"></b></small></span></div>
       </div>
 
@@ -420,20 +445,25 @@
         <label class="row"><span class="lbl">Provider</span>
           <select id="ai-provider" data-setting>
             <option value="auto">Automatic</option>
+            <option value="local">Built-in local model (private, runs on this computer)</option>
+            <option value="apple">Apple on-device (private, built into macOS)</option>
             <option value="openai">OpenAI</option>
             <option value="openrouter">OpenRouter</option>
             <option value="anthropic">Anthropic (Claude)</option>
-            <option value="custom">Local server (Ollama, LM Studio…)</option>
-            <option value="apple">Apple on-device (private, built into macOS)</option>
-            <option value="local">Built-in local model (private, runs on this computer)</option>
+            <option value="groq">Groq</option>
+            <option value="gemini">Google Gemini</option>
+            <option value="custom">Custom server (Ollama, LM Studio or any OpenAI-compatible)</option>
             <option value="off">Off: insert what I said, unedited</option>
           </select></label>
+        <div id="ai-key"></div>
         <div id="local-models"></div>
-        <label class="row" id="ai-url-row"><span class="lbl">Server address<small>OpenAI-compatible, e.g. Ollama or LM Studio</small></span>
+        <label class="row" id="ai-url-row"><span class="lbl">Server address<small>OpenAI-compatible. Fill in: <button class="link" type="button" data-fill-url="http://localhost:11434/v1">Ollama</button> · <button class="link" type="button" data-fill-url="http://localhost:1234/v1">LM Studio</button></small></span>
           <input id="ai-url" type="text" placeholder="http://localhost:11434/v1" data-setting spellcheck="false"></label>
-        <label class="row" id="ai-model-row"><span class="lbl">Model</span>
+        <div id="ai-custom-key"></div>
+        <label class="row" id="ai-model-row"><span class="lbl">Model<small class="model-check" id="ai-model-check" hidden></small></span>
           <input id="ai-model" type="text" list="ai-models" data-setting spellcheck="false">
           <datalist id="ai-models"></datalist></label>
+        <div class="row note-row" id="ai-gemini-note" hidden><span class="lbl"><small class="warn-text">On Google's free tier, what you send is used to improve Google's products. A key on a paid account isn't used that way.</small></span></div>
         <div class="row note-row" id="apple-ai-note" hidden><span class="lbl"><small></small></span></div>
         <label class="row" id="ai-route-row" hidden><span class="lbl">Send instructions to the cloud<small id="ai-route-note"></small></span>
           <input id="ai-route" type="checkbox" class="switch" data-setting></label>

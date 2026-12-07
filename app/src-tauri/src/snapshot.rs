@@ -25,6 +25,10 @@ pub struct Defaults {
     pub(super) openai_ai: &'static str,
     pub(super) openrouter_ai: &'static str,
     pub(super) anthropic_ai: &'static str,
+    pub(super) groq_stt: &'static str,
+    pub(super) groq_ai: &'static str,
+    pub(super) gemini_stt: &'static str,
+    pub(super) gemini_ai: &'static str,
     pub(super) sound_volume: f32,
 }
 
@@ -35,6 +39,10 @@ pub(super) const DEFAULTS: Defaults = Defaults {
     openai_ai: splashdown_config::defaults::OPENAI_AI,
     openrouter_ai: splashdown_config::defaults::OPENROUTER_AI,
     anthropic_ai: splashdown_config::defaults::ANTHROPIC_AI,
+    groq_stt: splashdown_config::defaults::GROQ_STT,
+    groq_ai: splashdown_config::defaults::GROQ_AI,
+    gemini_stt: splashdown_config::defaults::GEMINI_STT,
+    gemini_ai: splashdown_config::defaults::GEMINI_AI,
     sound_volume: splashdown_config::DEFAULT_SOUND_VOLUME,
 };
 
@@ -164,6 +172,8 @@ pub(super) fn preset_ai_options(
             cloud && secrets.openrouter.is_some(),
         ),
         (AiProvider::Anthropic, cloud && secrets.anthropic.is_some()),
+        (AiProvider::Groq, cloud && secrets.groq.is_some()),
+        (AiProvider::Gemini, cloud && secrets.gemini.is_some()),
         (
             AiProvider::Custom,
             settings.ai.base_url.is_some() || settings.ai.provider == AiProvider::Custom,
@@ -287,7 +297,21 @@ pub(super) fn snapshot(
         Ok(None) | Err(_) => Destination::Off,
     };
     let resolved_speech = speech
-        .map(|c| with_model(c.provider.label(), &c.model))
+        .map(|c| {
+            // A model on this computer by its name ("Nemotron 3.5"), not its id.
+            let local = (c.provider == SpeechProvider::WhisperLocal)
+                .then(|| SpeechModel::from_id(&c.model))
+                .flatten()
+                .map(|m| {
+                    let name = m.label().split(" · ").next().unwrap_or_default();
+                    if m.english_only() {
+                        format!("{name} (English)")
+                    } else {
+                        name.to_string()
+                    }
+                });
+            with_model(c.provider.label(), local.as_deref().unwrap_or(&c.model))
+        })
         .map_err(|e| e.to_string());
     let instructions = settings.resolve_instruction_ai_with(&secrets, on_device);
     let ask_choice = instructions

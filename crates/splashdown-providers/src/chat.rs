@@ -78,6 +78,17 @@ impl ChatModel {
         )
     }
 
+    /// Tokens a model spends thinking before it answers, which count
+    /// toward `max_tokens`: kept low (see `add_reasoning_settings`), but
+    /// not none.
+    fn thinking_room(&self) -> u32 {
+        match self.endpoint.flavor() {
+            Flavor::Groq | Flavor::OpenRouter if self.model.starts_with("openai/gpt-oss") => 1024,
+            Flavor::Gemini if !self.model.starts_with("gemini-2.") => 512,
+            _ => 0,
+        }
+    }
+
     pub(crate) fn body(&self, req: &TextRequest) -> Value {
         let mut body = json!({
             "model": self.model,
@@ -95,8 +106,9 @@ impl ChatModel {
                 Flavor::OpenAi => "max_completion_tokens",
                 _ => "max_tokens",
             };
-            body[key] = json!(req.max_tokens);
+            body[key] = json!(req.max_tokens + self.thinking_room());
         }
+        add_reasoning_settings(&mut body, self.endpoint.flavor(), &self.model);
 
         if self.endpoint.flavor() == Flavor::OpenRouter {
             // Report each request's actual cost in the reply.
@@ -149,10 +161,17 @@ impl TextModel for ChatModel {
         req: &TextRequest,
         on_text: &mut OnText<'_>,
     ) -> ProviderResult<Completion> {
+        // Groq can't stream a reply that must follow a JSON schema.
+        if self.endpoint.flavor() == Flavor::Groq && req.json_schema.is_some() {
+            let completion = self.complete(req).await?;
+            on_text(&completion.text);
+            return Ok(completion);
+        }
         let mut body = self.body(req);
         body["stream"] = json!(true);
-        if self.endpoint.flavor() == Flavor::OpenAi {
-            // OpenRouter sends usage at the end already (`usage.include`).
+        if matches!(self.endpoint.flavor(), Flavor::OpenAi | Flavor::Gemini) {
+            // OpenRouter sends usage at the end already (`usage.include`),
+            // and Groq in `x_groq`.
             body["stream_options"] = json!({ "include_usage": true });
         }
         for attempt in 0..2 {
@@ -207,8 +226,13 @@ impl TextModel for ChatModel {
     }
 
     fn supports_json_schema(&self) -> bool {
-        // Local servers vary; only trust the hosted APIs.
-        self.endpoint.flavor() != Flavor::Custom
+        match self.endpoint.flavor() {
+            // Local servers vary; only trust the hosted APIs.
+            Flavor::Custom => false,
+            // Only some of Groq's models follow a schema strictly.
+            Flavor::Groq => GROQ_STRICT_SCHEMA.contains(&self.model.as_str()),
+            _ => true,
+        }
     }
 
     /// OpenRouter's server-side web search; other endpoints have none here.
@@ -247,6 +271,39 @@ fn add_sources(list: &mut Vec<Source>, annotations: &Value) {
 }
 
 /// A chat completion put together from its streamed chunks.
+/// Groq's models that follow a JSON schema strictly (`strict: true`).
+const GROQ_STRICT_SCHEMA: [&str; 3] = [
+    "openai/gpt-oss-20b",
+    "openai/gpt-oss-120b",
+    "qwen/qwen3.8-27b",
+];
+
+/// Keeps a model's thinking short, or off where it can be: dictation waits
+/// on it. Groq's gpt-oss thinks however it's asked (least at "low") and
+/// shouldn't send its thinking back; its Qwen can stop thinking. Gemini
+/// 2.5 can stop; Gemini 3 thinks at least a little ("minimal").
+pub(crate) fn add_reasoning_settings(body: &mut Value, flavor: Flavor, model: &str) {
+    match flavor {
+        Flavor::Groq if model.starts_with("openai/gpt-oss") => {
+            body["reasoning_effort"] = json!("low");
+            body["include_reasoning"] = json!(false);
+        }
+        Flavor::Groq if model.starts_with("qwen/") => {
+            body["reasoning_effort"] = json!("none");
+            body["reasoning_format"] = json!("hidden");
+        }
+        // The same model through OpenRouter, in its own words.
+        Flavor::OpenRouter if model.starts_with("openai/gpt-oss") => {
+            body["reasoning"] = json!({ "effort": "low", "exclude": true });
+        }
+        Flavor::Gemini if model.starts_with("gemini-2.") => {
+            body["reasoning_effort"] = json!("none");
+        }
+        Flavor::Gemini => body["reasoning_effort"] = json!("minimal"),
+        _ => {}
+    }
+}
+
 #[derive(Default)]
 struct StreamedReply {
     text: String,
@@ -279,6 +336,9 @@ impl StreamedReply {
         }
         if chunk.get("usage").is_some_and(|u| !u.is_null()) {
             self.usage = chunk.clone();
+        } else if let Some(usage) = chunk.get("x_groq").and_then(|x| x.get("usage")) {
+            // Groq's last chunk carries the usage here.
+            self.usage = json!({ "usage": usage });
         }
         if chunk["choices"][0]["finish_reason"].is_string() {
             self.finished = true;
@@ -310,6 +370,36 @@ mod tests {
             web_search: false,
             json_schema: None,
         }
+    }
+
+    #[test]
+    fn groq_and_gemini_keep_thinking_short() {
+        let groq = ChatModel::new(Endpoint::groq("k"), "openai/gpt-oss-20b");
+        let b = groq.body(&req());
+        assert_eq!(b["reasoning_effort"], "low");
+        assert_eq!(b["include_reasoning"], false);
+        assert_eq!(b["max_tokens"], 300 + 1024);
+        assert!(groq.supports_json_schema());
+        assert!(
+            !ChatModel::new(Endpoint::groq("k"), "llama-3.1-8b-instant").supports_json_schema()
+        );
+
+        let gemini = ChatModel::new(Endpoint::gemini("k"), "gemini-3.1-flash-lite");
+        let b = gemini.body(&req());
+        assert_eq!(b["reasoning_effort"], "minimal");
+        assert_eq!(b["max_tokens"], 300 + 512);
+        let old = ChatModel::new(Endpoint::gemini("k"), "gemini-2.5-flash-lite").body(&req());
+        assert_eq!(old["reasoning_effort"], "none");
+        assert!(old.get("usage").is_none());
+    }
+
+    #[test]
+    fn groq_usage_comes_in_x_groq() {
+        let mut reply = StreamedReply::default();
+        reply
+            .take(r#"{"choices":[{"delta":{},"finish_reason":"stop"}],"x_groq":{"usage":{"prompt_tokens":10,"completion_tokens":3}}}"#)
+            .unwrap();
+        assert_eq!(reply.usage["usage"]["completion_tokens"], 3);
     }
 
     #[test]

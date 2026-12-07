@@ -11,7 +11,7 @@ async function mockInvoke(cmd, args) {
   await new Promise((r) => setTimeout(r, 250));
   const base = {
     settings: {
-      speech: { provider: "auto", model: null },
+      speech: { provider: "auto", model: null, base_url: null },
       ai: { provider: "auto", model: null, base_url: null, fallback_models: null, ask_web_search: false },
       general: { user_name: "Alex", language: null, vocabulary: ["Tauri", "OpenRouter", "Priya"], learned_words: ["Priya"], live_preview: null, keep_history: null, project_files_in_protected: false, check_for_updates: null },
       hotkeys: { dictation: null, instruction: null },
@@ -32,7 +32,10 @@ async function mockInvoke(cmd, args) {
       { name: "openai", source: null, hint: null },
       { name: "openrouter", source: "environment", hint: "9f2c" },
       { name: "anthropic", source: null, hint: null },
+      { name: "groq", source: null, hint: null },
+      { name: "gemini", source: null, hint: null },
       { name: "custom", source: null, hint: null },
+      { name: "custom-speech", source: null, hint: null },
     ],
     permissions: { accessibility: true, microphone: "granted" },
     speech_models: [
@@ -88,11 +91,15 @@ async function mockInvoke(cmd, args) {
     shortcut_errors: {},
     defaults: {
       openai_stt: "gpt-4o-mini-transcribe",
-      openrouter_stt: "google/gemini-3.1-flash-lite",
+      openrouter_stt: "microsoft/mai-transcribe-2.5",
       local_speech: "nemotron",
       openai_ai: "gpt-4.1-mini",
       openrouter_ai: "google/gemini-2.5-flash-lite",
       anthropic_ai: "claude-haiku-5-5",
+      groq_stt: "whisper-large-v3-turbo",
+      groq_ai: "openai/gpt-oss-120b",
+      gemini_stt: "gemini-3.1-flash-lite",
+      gemini_ai: "gemini-3.1-flash-lite",
       sound_volume: 0.12,
     },
     platform: "macos",

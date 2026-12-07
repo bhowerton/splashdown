@@ -110,6 +110,8 @@ fn main() {
             commands::get_state,
             commands::save_settings,
             commands::save_key,
+            commands::check_model,
+            commands::open_key_page,
             commands::delete_key,
             commands::test_ai,
             models::download_model,

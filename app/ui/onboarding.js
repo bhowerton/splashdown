@@ -39,7 +39,7 @@ const MAIN = ["welcome", "microphone", "accessibility", "ready", "hello", "home"
 
 let screen = null;
 let state = null;
-let choice = "local"; // "local" | "openrouter" | "openai" | "anthropic"
+let choice = "local"; // "local" | "openrouter" | "openai" | "anthropic" | "groq" | "gemini"
 let plan = null; // what setting up on this computer would download
 let setup = null; // how it's going, once started
 
@@ -223,17 +223,33 @@ $("welcome-key").onclick = () => {
 // ---------------------------------------------------------------- behind "I have an API key"
 
 const KEY_CHOICES = {
-  openrouter: { label: "OpenRouter", site: "openrouter.ai/keys" },
-  openai: { label: "OpenAI", site: "platform.openai.com/api-keys" },
-  anthropic: { label: "Anthropic", site: "platform.claude.com/settings/keys" },
+  openrouter: { label: "OpenRouter" },
+  openai: { label: "OpenAI" },
+  anthropic: { label: "Anthropic" },
+  groq: { label: "Groq" },
+  gemini: { label: "Google Gemini" },
 };
 
-/** What each key does, in one line. */
+/** What each key does, and what to know before getting one. */
 const KEY_NOTES = {
-  openrouter: "One key for many models: the best cleanup and formatting, a few cents a day even with heavy use.",
-  openai: "Speech to text and cleanup with your OpenAI account.",
-  anthropic: "Claude cleans up your words; speech to text runs on this computer (a 0.5 GB download).",
+  openrouter: "One key for many models: the best cleanup and formatting, a few cents a day even with heavy use. Needs a few dollars of credit at OpenRouter, which lasts months.",
+  openai: "Speech to text and cleanup with your OpenAI account. Needs prepaid credit; a few dollars lasts months.",
+  anthropic: "Claude cleans up your words; speech to text runs on this computer (a 0.5 GB download). Needs prepaid credit on your Anthropic account.",
+  groq: "The fastest and cheapest speech to text, and cleanup, with one key. Has a free tier to start with.",
+  gemini: "Speech to text and cleanup with one key, and a free tier. On the free tier, Google uses what you send to improve its products; on a paid account it doesn't.",
 };
+
+/** The service a pasted key is from, by how it starts (as the app's
+ *  `KeyName::recognize`). */
+function keyFrom(value) {
+  const v = value.trim();
+  if (v.startsWith("sk-or-")) return "openrouter";
+  if (v.startsWith("sk-ant-")) return "anthropic";
+  if (v.startsWith("gsk_")) return "groq";
+  if (v.startsWith("AIza")) return "gemini";
+  if (v.startsWith("sk-proj-") || v.startsWith("sk-svcacct-")) return "openai";
+  return null;
+}
 
 function existingKey() {
   return state.keys.find((k) => k.source && KEY_CHOICES[k.name]);
@@ -249,11 +265,13 @@ function keyRow(name) {
   const row = document.createElement("div");
   row.className = "row";
   const where = mac() ? "It's kept in your Keychain." : "It's kept safely on this computer.";
-  row.innerHTML = `<span class="lbl">${info.label} API key<small>Create one at ${info.site}. ${where}</small></span>`;
+  row.innerHTML = `<span class="lbl">${info.label} API key<small>${where}</small></span>`;
+  const get = button("Get a key", () => call("open_key_page", { provider: name }));
   if (key?.source) {
     row.append(badge(`Saved · …${key.hint}`, "ok"));
     return row;
   }
+  row.append(get);
   const input = document.createElement("input");
   input.type = "password";
   input.placeholder = "Paste key…";
@@ -269,7 +287,8 @@ function keyRow(name) {
     try {
       const r = await invoke("save_key", { name, value: input.value });
       state = r.state;
-      toast("Key verified");
+      if (r.warning) toast(`Key saved, but ${r.warning}`, true);
+      else toast("Key verified");
       renderChoice();
     } catch (e) {
       toast(String(e), true);
@@ -279,6 +298,17 @@ function keyRow(name) {
   };
   save.onclick = submit;
   input.onkeydown = (e) => e.key === "Enter" && submit();
+  // A key from another of the services: switch to it, keeping the key.
+  input.oninput = () => {
+    const from = keyFrom(input.value);
+    if (!from || from === choice || !KEY_CHOICES[from]) return;
+    const value = input.value;
+    choice = from;
+    renderChoice();
+    const moved = $("choice-detail").querySelector("input");
+    if (moved) moved.value = value;
+    toast(`That's ${KEY_CHOICES[from].label === "OpenAI" ? "an" : "a"} ${KEY_CHOICES[from].label} key`);
+  };
   row.append(input, save);
   setTimeout(() => input.focus(), 0);
   return row;
@@ -312,6 +342,9 @@ $("key-go").onclick = async () => {
       await saveProviders("auto", "anthropic");
       setup = await invoke("start_local_setup", { speechOnly: true });
       samples = [];
+    } else if (choice === "groq" || choice === "gemini") {
+      // One key does both, whatever other keys are saved.
+      await saveProviders(choice, choice);
     } else {
       await saveProviders("auto", "auto");
     }
@@ -326,7 +359,7 @@ $("key-go").onclick = async () => {
 async function saveProviders(speech, ai) {
   const fresh = await invoke("get_state");
   const settings = structuredClone(fresh.settings);
-  settings.speech = { provider: speech, model: null };
+  settings.speech = { ...settings.speech, provider: speech, model: null };
   settings.ai = { ...settings.ai, provider: ai, model: null };
   state = (await invoke("save_settings", { settings })).state;
 }

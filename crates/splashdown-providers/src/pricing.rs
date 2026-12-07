@@ -1,8 +1,10 @@
 //! What provider calls cost, for the spending summary and budget.
 //!
 //! OpenRouter reports each request's actual cost, which is used as-is.
-//! For OpenAI and Anthropic the cost is worked out from the tokens the
-//! reply reports and the list prices below. Prices change: update the table
+//! For OpenAI, Anthropic, Groq and Gemini the cost is worked out from the
+//! tokens (or audio length) the reply reports and the list prices below.
+//! A Gemini key on Google's free tier costs nothing; it's counted at the
+//! paid price, since which tier a key is on can't be told from here. Prices change: update the table
 //! and `PRICES_AS_OF` together. A model that isn't listed counts as
 //! "unpriced" rather than guessed.
 
@@ -12,7 +14,7 @@ use splashdown_core::Usage;
 use crate::endpoint::Flavor;
 
 /// When the list prices below were last checked.
-pub const PRICES_AS_OF: &str = "2026-10-29";
+pub const PRICES_AS_OF: &str = "2026-12-07";
 
 /// US dollars per million tokens.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -41,9 +43,37 @@ fn text_prices(flavor: Flavor, model: &str) -> Option<TokenPrices> {
         // Sonnet 5.5's cache reads are listed lower, at $0.10.
         (Flavor::Anthropic, "claude-haiku-5-5") => p(0.10, 0.01, 0.125, 0.50),
         (Flavor::Anthropic, "claude-sonnet-5-5") => p(2.00, 0.10, 2.50, 10.00),
+        // No cache discount listed.
+        (Flavor::Groq, "openai/gpt-oss-20b") => p(0.17, 0.17, 0.17, 0.36),
+        (Flavor::Groq, "openai/gpt-oss-120b") => p(0.33, 0.33, 0.33, 0.71),
+        // Text input; audio input is priced in `audio_input_price`.
+        (Flavor::Gemini, "gemini-3.1-flash-lite") => p(0.25, 0.25, 0.25, 1.50),
+        (Flavor::Gemini, "gemini-3.5-flash-lite") => p(0.30, 0.30, 0.30, 2.50),
+        (Flavor::Gemini, "gemini-2.5-flash-lite") => p(0.10, 0.10, 0.10, 0.40),
         _ => return None,
     })
 }
+
+/// Gemini's price for audio input, in US dollars per million tokens.
+fn audio_input_price(model: &str) -> Option<f64> {
+    Some(match model {
+        "gemini-3.1-flash-lite" => 0.50,
+        "gemini-3.5-flash-lite" => 0.30,
+        "gemini-2.5-flash-lite" => 0.30,
+        _ => return None,
+    })
+}
+
+/// Groq's transcription models, in US dollars per hour of audio, billed
+/// for at least `GROQ_MIN_SECONDS` a request.
+fn groq_hourly(model: &str) -> Option<f64> {
+    Some(match model {
+        "whisper-large-v3-turbo" => 0.04,
+        "whisper-large-v3" => 0.111,
+        _ => return None,
+    })
+}
+const GROQ_MIN_SECONDS: f64 = 10.0;
 
 /// OpenAI transcription models: token prices (audio in, text out) and the
 /// per-minute rate used when the reply reports only a duration.
@@ -128,9 +158,47 @@ pub(crate) fn text_usage(flavor: Flavor, local: bool, model: &str, json: &Value)
     Usage::priced(cost)
 }
 
-/// The cost of an OpenAI transcription, from its reply (token or duration
+/// The cost of speech sent to a chat model: Gemini's prompt is almost all
+/// audio, priced as such; others report their cost (OpenRouter) or are
+/// priced as text.
+pub(crate) fn audio_chat_usage(flavor: Flavor, local: bool, model: &str, json: &Value) -> Usage {
+    if flavor == Flavor::Gemini
+        && let (Some(audio), Some(prices), Some(usage)) = (
+            audio_input_price(model),
+            text_prices(flavor, model),
+            json.get("usage"),
+        )
+    {
+        return Usage::priced(
+            (tokens(usage, "prompt_tokens") * audio
+                + tokens(usage, "completion_tokens") * prices.output)
+                / 1_000_000.0,
+        );
+    }
+    text_usage(flavor, local, model, json)
+}
+
+/// The cost of a transcription, from its reply (OpenAI's token or duration
 /// usage) or, failing that, the audio's length.
-pub(crate) fn transcription_usage(model: &str, json: &Value, audio_seconds: f64) -> Usage {
+pub(crate) fn transcription_usage(
+    flavor: Flavor,
+    model: &str,
+    json: &Value,
+    audio_seconds: f64,
+) -> Usage {
+    // OpenRouter reports what it charged.
+    if let Some(cost) = reported_cost(json) {
+        return Usage::priced(cost);
+    }
+    if flavor == Flavor::Groq {
+        return match groq_hourly(model) {
+            Some(hourly) => Usage::priced(audio_seconds.max(GROQ_MIN_SECONDS) / 3600.0 * hourly),
+            None => Usage::unknown(),
+        };
+    }
+    if flavor != Flavor::OpenAi {
+        return Usage::unknown();
+    }
     let Some((prices, per_minute)) = transcription_prices(model) else {
         return Usage::unknown();
     };
@@ -225,17 +293,38 @@ mod tests {
     fn transcription_by_tokens_duration_or_length() {
         let by_tokens =
             json!({"usage": {"type": "tokens", "input_tokens": 1000, "output_tokens": 100}});
-        let u = transcription_usage("gpt-4o-mini-transcribe", &by_tokens, 0.0);
+        let u = transcription_usage(Flavor::OpenAi, "gpt-4o-mini-transcribe", &by_tokens, 0.0);
         assert!(close(u.cost_usd, (1000.0 * 3.0 + 100.0 * 5.0) / 1e6));
         let by_time = json!({"usage": {"type": "duration", "seconds": 30}});
         assert!(close(
-            transcription_usage("whisper-1", &by_time, 0.0).cost_usd,
+            transcription_usage(Flavor::OpenAi, "whisper-1", &by_time, 0.0).cost_usd,
             0.003
         ));
         assert!(close(
-            transcription_usage("gpt-4o-mini-transcribe", &json!({}), 60.0).cost_usd,
+            transcription_usage(Flavor::OpenAi, "gpt-4o-mini-transcribe", &json!({}), 60.0)
+                .cost_usd,
             0.003
         ));
-        assert!(transcription_usage("other", &json!({}), 60.0).unpriced);
+        assert!(transcription_usage(Flavor::OpenAi, "other", &json!({}), 60.0).unpriced);
+    }
+
+    #[test]
+    fn groq_bills_at_least_ten_seconds_and_gemini_audio_its_own_price() {
+        let short = transcription_usage(Flavor::Groq, "whisper-large-v3-turbo", &json!({}), 3.0);
+        assert!(close(short.cost_usd, 10.0 / 3600.0 * 0.04));
+        let hour = transcription_usage(Flavor::Groq, "whisper-large-v3-turbo", &json!({}), 3600.0);
+        assert!(close(hour.cost_usd, 0.04));
+        assert!(transcription_usage(Flavor::Custom, "whisper-1", &json!({}), 60.0).unpriced);
+        let reported = json!({ "usage": { "seconds": 10, "cost": 0.0003 } });
+        let u = transcription_usage(
+            Flavor::OpenRouter,
+            "microsoft/mai-transcribe-2.5",
+            &reported,
+            10.0,
+        );
+        assert!(close(u.cost_usd, 0.0003));
+        let reply = json!({ "usage": { "prompt_tokens": 1_000_000, "completion_tokens": 0 } });
+        let audio = audio_chat_usage(Flavor::Gemini, false, "gemini-3.1-flash-lite", &reply);
+        assert!(close(audio.cost_usd, 0.50));
     }
 }

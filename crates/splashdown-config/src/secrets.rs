@@ -16,17 +16,51 @@ pub enum KeyName {
     Openrouter,
     /// Claude, for the AI pass only (Anthropic has no speech-to-text).
     Anthropic,
-    /// Optional key for a custom OpenAI-compatible server.
+    /// Optional key for a custom OpenAI-compatible server (the AI step).
     Custom,
+    /// Groq: speech-to-text (Whisper) and the AI step.
+    Groq,
+    /// Google's Gemini API: speech-to-text and the AI step.
+    Gemini,
+    /// Optional key for a custom OpenAI-compatible speech-to-text server.
+    CustomSpeech,
 }
 
 impl KeyName {
-    pub const ALL: [KeyName; 4] = [
+    pub const ALL: [KeyName; 7] = [
         KeyName::Openai,
         KeyName::Openrouter,
         KeyName::Anthropic,
+        KeyName::Groq,
+        KeyName::Gemini,
         KeyName::Custom,
+        KeyName::CustomSpeech,
     ];
+
+    /// The service a pasted key is from, told by how it starts: each of
+    /// these prefixes is the provider's own. `None` when it isn't one of
+    /// them (a custom server's key, or a format we don't know).
+    pub fn recognize(key: &str) -> Option<KeyName> {
+        let key = key.trim();
+        Some(if key.starts_with("sk-or-") {
+            KeyName::Openrouter
+        } else if key.starts_with("sk-ant-") {
+            KeyName::Anthropic
+        } else if key.starts_with("gsk_") {
+            KeyName::Groq
+        } else if key.starts_with("AIza") {
+            KeyName::Gemini
+        } else if key.starts_with("sk-") {
+            KeyName::Openai
+        } else {
+            return None;
+        })
+    }
+
+    /// The cloud services a key is for, as opposed to a custom server's.
+    pub fn is_service(self) -> bool {
+        !matches!(self, KeyName::Custom | KeyName::CustomSpeech)
+    }
 
     pub fn env_var(self) -> &'static str {
         match self {
@@ -34,6 +68,9 @@ impl KeyName {
             KeyName::Openrouter => "OPENROUTER_API_KEY",
             KeyName::Anthropic => "ANTHROPIC_API_KEY",
             KeyName::Custom => "SPLASHDOWN_CUSTOM_API_KEY",
+            KeyName::Groq => "GROQ_API_KEY",
+            KeyName::Gemini => "GEMINI_API_KEY",
+            KeyName::CustomSpeech => "SPLASHDOWN_CUSTOM_SPEECH_API_KEY",
         }
     }
 
@@ -43,6 +80,9 @@ impl KeyName {
             KeyName::Openrouter => "openrouter",
             KeyName::Anthropic => "anthropic",
             KeyName::Custom => "custom",
+            KeyName::Groq => "groq",
+            KeyName::Gemini => "gemini",
+            KeyName::CustomSpeech => "custom-speech",
         }
     }
 }
@@ -61,6 +101,9 @@ pub struct Secrets {
     pub openrouter: Option<String>,
     pub anthropic: Option<String>,
     pub custom: Option<String>,
+    pub groq: Option<String>,
+    pub gemini: Option<String>,
+    pub custom_speech: Option<String>,
 }
 
 impl std::fmt::Debug for Secrets {
@@ -71,13 +114,16 @@ impl std::fmt::Debug for Secrets {
             .field("openrouter", &mark(&self.openrouter))
             .field("anthropic", &mark(&self.anthropic))
             .field("custom", &mark(&self.custom))
+            .field("groq", &mark(&self.groq))
+            .field("gemini", &mark(&self.gemini))
+            .field("custom_speech", &mark(&self.custom_speech))
             .finish()
     }
 }
 
 impl Secrets {
     /// Keys from environment variables only (`OPENAI_API_KEY`,
-    /// `OPENROUTER_API_KEY`, `SPLASHDOWN_CUSTOM_API_KEY`).
+    /// `OPENROUTER_API_KEY` and the others in `KeyName::env_var`).
     pub fn from_env() -> Self {
         let mut s = Self::default();
         for name in KeyName::ALL {
@@ -104,6 +150,9 @@ impl Secrets {
             KeyName::Openrouter => self.openrouter.as_deref(),
             KeyName::Anthropic => self.anthropic.as_deref(),
             KeyName::Custom => self.custom.as_deref(),
+            KeyName::Groq => self.groq.as_deref(),
+            KeyName::Gemini => self.gemini.as_deref(),
+            KeyName::CustomSpeech => self.custom_speech.as_deref(),
         }
     }
 
@@ -113,6 +162,9 @@ impl Secrets {
             KeyName::Openrouter => &mut self.openrouter,
             KeyName::Anthropic => &mut self.anthropic,
             KeyName::Custom => &mut self.custom,
+            KeyName::Groq => &mut self.groq,
+            KeyName::Gemini => &mut self.gemini,
+            KeyName::CustomSpeech => &mut self.custom_speech,
         }
     }
 }
@@ -194,11 +246,29 @@ mod tests {
             openrouter: None,
             anthropic: None,
             custom: Some("another-secret".into()),
+            ..Secrets::default()
         };
         let shown = format!("{s:?}");
         assert!(!shown.contains("secret"), "{shown}");
         assert!(shown.contains("openai: \"set\""));
         assert!(shown.contains("openrouter: \"unset\""));
+    }
+
+    #[test]
+    fn keys_are_recognized_by_their_prefix() {
+        assert_eq!(
+            KeyName::recognize("sk-or-v1-abc"),
+            Some(KeyName::Openrouter)
+        );
+        assert_eq!(
+            KeyName::recognize(" sk-ant-api03-x"),
+            Some(KeyName::Anthropic)
+        );
+        assert_eq!(KeyName::recognize("gsk_abc"), Some(KeyName::Groq));
+        assert_eq!(KeyName::recognize("AIzaSyabc"), Some(KeyName::Gemini));
+        assert_eq!(KeyName::recognize("sk-proj-abc"), Some(KeyName::Openai));
+        assert_eq!(KeyName::recognize("sk-abc"), Some(KeyName::Openai));
+        assert_eq!(KeyName::recognize("lm-studio"), None);
     }
 
     #[test]

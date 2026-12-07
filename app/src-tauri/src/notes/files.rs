@@ -480,6 +480,7 @@ fn transcribe_again(
             let choice = SpeechChoice {
                 provider: SpeechProvider::WhisperLocal,
                 model: id.clone(),
+                base_url: None,
             };
             speech.stt =
                 splashdown_providers::factory::speech(&choice, &Secrets::default(), &models)

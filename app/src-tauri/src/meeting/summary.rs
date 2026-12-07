@@ -15,7 +15,9 @@ pub(crate) fn summary_ai(settings: &Settings) -> Option<(String, bool)> {
     let name = match choice.provider {
         p @ (splashdown_config::AiProvider::Openai
         | splashdown_config::AiProvider::Openrouter
-        | splashdown_config::AiProvider::Anthropic) => p.label(),
+        | splashdown_config::AiProvider::Anthropic
+        | splashdown_config::AiProvider::Groq
+        | splashdown_config::AiProvider::Gemini) => p.label(),
         _ if local => "the AI on this computer",
         _ => "your AI server",
     };

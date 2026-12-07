@@ -10,12 +10,12 @@ use splashdown_core::{Pipeline, PromptContext, SpeechToText, SttHints, TextModel
 
 #[derive(Args, Clone, Default)]
 pub struct ProviderOpts {
-    /// Speech-to-text: auto, openai, openrouter, local (or whisper-local), apple.
+    /// Speech-to-text: auto, openai, openrouter, groq, gemini, custom, local (or whisper-local), apple.
     #[arg(long)]
     pub stt: Option<SpeechProvider>,
     #[arg(long)]
     pub stt_model: Option<String>,
-    /// AI pass: auto, openai, openrouter, custom, apple, off.
+    /// AI pass: auto, openai, openrouter, anthropic, groq, gemini, custom, apple, local, off.
     #[arg(long)]
     pub ai: Option<AiProvider>,
     #[arg(long)]
@@ -27,6 +27,9 @@ pub struct ProviderOpts {
     /// Base URL for `--ai custom` (default: Ollama on localhost).
     #[arg(long)]
     pub base_url: Option<String>,
+    /// Base URL for `--stt custom`: a server with `/audio/transcriptions`.
+    #[arg(long)]
+    pub stt_base_url: Option<String>,
     /// Config file (default: the app's config.toml).
     #[arg(long)]
     pub config: Option<PathBuf>,
@@ -132,6 +135,9 @@ pub fn settings(opts: &ProviderOpts) -> Result<Settings> {
     }
     if opts.cloud_instructions {
         s.ai.cloud_for_instructions = true;
+    }
+    if opts.stt_base_url.is_some() {
+        s.speech.base_url = opts.stt_base_url.clone();
     }
     if opts.base_url.is_some() {
         s.ai.base_url = opts.base_url.clone();

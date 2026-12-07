@@ -63,42 +63,188 @@ pub async fn save_settings(
     })
 }
 
-/// Checks a key with its provider, then stores it in the keychain.
+/// A key saved: the new state, and anything to say about the key.
+#[derive(Serialize)]
+pub struct KeySaved {
+    state: Snapshot,
+    engine_error: Option<String>,
+    /// Which service the key was saved for (worked out from the key when
+    /// the window didn't say).
+    name: KeyName,
+    /// The key was accepted but won't work yet (no credit left, a model it
+    /// can't use), in a sentence.
+    warning: Option<String>,
+}
+
+/// What the window shows when a pasted key's service can't be told from
+/// the key: it then asks which one it's from.
+const WHICH_SERVICE: &str = "which-service";
+
+/// Checks a key with its provider, then stores it in the keychain. With no
+/// `name`, the service is told from how the key starts. `base_url` is the
+/// address typed for a custom server, which may not be saved yet.
 #[tauri::command]
 pub async fn save_key(
-    name: KeyName,
+    name: Option<KeyName>,
     value: String,
+    base_url: Option<String>,
     state: State<'_, AppState>,
-) -> Result<Saved, String> {
+) -> Result<KeySaved, String> {
     let value = value.trim().to_string();
     if value.is_empty() {
         return Err("Paste a key first.".into());
     }
+    let recognized = KeyName::recognize(&value);
+    let name = match (name, recognized) {
+        (Some(name), Some(other))
+            if name.is_service() && other != name && looks_like(other, &value) =>
+        {
+            return Err(format!(
+                "That looks like {} key, not {}. Paste it for {} instead.",
+                article(other),
+                label(name),
+                label(other),
+            ));
+        }
+        (Some(name), _) => name,
+        (None, Some(name)) => name,
+        (None, None) => return Err(WHICH_SERVICE.into()),
+    };
+    let settings = state.settings();
+    let address = |saved: Option<String>, fallback: Option<&str>| {
+        base_url
+            .clone()
+            .filter(|u| !u.trim().is_empty())
+            .or(saved)
+            .or(fallback.map(str::to_string))
+    };
     let endpoint = match name {
         KeyName::Openai => Endpoint::openai(&value),
         KeyName::Openrouter => Endpoint::openrouter(&value),
         KeyName::Anthropic => Endpoint::anthropic(&value),
+        KeyName::Groq => Endpoint::groq(&value),
+        KeyName::Gemini => Endpoint::gemini(&value),
         KeyName::Custom => Endpoint::custom(
-            state
-                .settings()
-                .ai
-                .base_url
-                .unwrap_or_else(|| splashdown_config::defaults::CUSTOM_BASE_URL.into()),
+            address(
+                settings.ai.base_url.clone(),
+                Some(splashdown_config::defaults::CUSTOM_BASE_URL),
+            )
+            .unwrap_or_default(),
+            Some(value.clone()),
+        ),
+        KeyName::CustomSpeech => Endpoint::custom(
+            address(settings.speech.base_url.clone(), None)
+                .ok_or("Type the server's address first, so the key can be checked with it.")?,
             Some(value.clone()),
         ),
     };
-    endpoint.verify().await.map_err(|e| match e {
-        splashdown_core::ProviderError::Auth => {
-            "That key was rejected — check it and try again.".to_string()
-        }
-        other => format!("Couldn't verify the key: {other}"),
-    })?;
+    // OpenAI: try the model it would clean up with, which also finds an
+    // account with no credit.
+    let model = (name == KeyName::Openai).then(|| {
+        settings
+            .ai
+            .model
+            .clone()
+            .filter(|_| settings.ai.provider == splashdown_config::AiProvider::Openai)
+            .unwrap_or_else(|| splashdown_config::defaults::OPENAI_AI.into())
+    });
+    let check = endpoint
+        .check_key(model.as_deref())
+        .await
+        .map_err(|e| match e {
+            splashdown_core::ProviderError::Auth => {
+                format!(
+                    "{} rejected that key — check it and try again.",
+                    label(name)
+                )
+            }
+            other => format!("Couldn't check the key: {other}"),
+        })?;
     splashdown_config::store_key(name, &value)?;
     let engine_error = state.apply().await;
-    Ok(Saved {
+    Ok(KeySaved {
         state: state.snapshot(),
         engine_error,
+        name,
+        warning: check.warning,
     })
+}
+
+/// The service's name, as Settings shows it.
+fn label(name: KeyName) -> &'static str {
+    match name {
+        KeyName::Openai => "OpenAI",
+        KeyName::Openrouter => "OpenRouter",
+        KeyName::Anthropic => "Anthropic",
+        KeyName::Groq => "Groq",
+        KeyName::Gemini => "Google Gemini",
+        KeyName::Custom | KeyName::CustomSpeech => "the custom server",
+    }
+}
+
+fn article(name: KeyName) -> String {
+    let l = label(name);
+    if l.starts_with(['A', 'E', 'I', 'O', 'U']) {
+        format!("an {l}")
+    } else {
+        format!("a {l}")
+    }
+}
+
+/// `sk-` alone is used by more services than OpenAI, so a key that starts
+/// only with it isn't taken as proof it's OpenAI's.
+fn looks_like(name: KeyName, key: &str) -> bool {
+    name != KeyName::Openai || key.starts_with("sk-proj-") || key.starts_with("sk-svcacct-")
+}
+
+/// Tries the model each step would use now with one tiny request, to catch
+/// a mistyped model name or one the key can't use. `step` is "speech" or
+/// "ai". Speech is tried with half a second of silence.
+#[tauri::command]
+pub async fn check_model(step: String, state: State<'_, AppState>) -> Result<String, String> {
+    let settings = state.settings();
+    let secrets = splashdown_config::Secrets::load();
+    let on_device = engine::on_device(&settings);
+    let started = Instant::now();
+    if step == "speech" {
+        let choice = settings
+            .resolve_speech_with(&secrets, on_device)
+            .map_err(|e| e.to_string())?;
+        let models = engine::paths()?.models_dir;
+        let stt = tauri::async_runtime::spawn_blocking(move || {
+            splashdown_providers::factory::speech(&choice, &secrets, &models)
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+        let silence = splashdown_core::AudioClip::new(vec![0.0; 8_000], 16_000);
+        stt.transcribe(&silence, &Default::default())
+            .await
+            .map_err(|e| e.to_string())?;
+    } else {
+        let Some(mut choice) = settings
+            .resolve_ai_with(&secrets, on_device)
+            .map_err(|e| e.to_string())?
+        else {
+            return Ok("Off".into());
+        };
+        // The model itself, not one standing in for it.
+        choice.fallback_models.clear();
+        let model = splashdown_providers::factory::text_model(&choice, &secrets)
+            .map_err(|e| e.to_string())?;
+        model
+            .complete(&splashdown_core::TextRequest {
+                system: String::new(),
+                user: "Hi".into(),
+                temperature: 0.0,
+                max_tokens: 1,
+                json_schema: None,
+                web_search: false,
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(format!("{} ms", started.elapsed().as_millis()))
 }
 
 #[tauri::command]
@@ -164,6 +310,28 @@ const LIMIT_PAGES: [(KeyName, &str); 3] = [
         "https://platform.claude.com/settings/limits",
     ),
 ];
+
+/// Where each service's API keys are made, which "Get a key" opens.
+const KEY_PAGES: [(KeyName, &str); 5] = [
+    (KeyName::Openrouter, "https://openrouter.ai/settings/keys"),
+    (KeyName::Openai, "https://platform.openai.com/api-keys"),
+    (
+        KeyName::Anthropic,
+        "https://platform.claude.com/settings/keys",
+    ),
+    (KeyName::Groq, "https://console.groq.com/keys"),
+    (KeyName::Gemini, "https://aistudio.google.com/apikey"),
+];
+
+/// Opens the page where a service's API keys are made.
+#[tauri::command]
+pub fn open_key_page(provider: KeyName) -> Result<(), String> {
+    let (_, url) = KEY_PAGES
+        .iter()
+        .find(|(k, _)| *k == provider)
+        .ok_or("That provider has no key page.")?;
+    splashdown_platform::open_url(url).map_err(|e| e.to_string())
+}
 
 /// Opens a provider's spending-limits page in the browser.
 #[tauri::command]

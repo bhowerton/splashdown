@@ -21,10 +21,10 @@
 //!
 //! ```toml
 //! [speech]
-//! provider = "auto"          # auto | openai | openrouter | whisper-local | apple
+//! provider = "auto"          # auto | openai | openrouter | groq | gemini | custom | whisper-local | apple
 //!
 //! [ai]
-//! provider = "auto"          # auto | openai | openrouter | anthropic | custom | apple | local | off
+//! provider = "auto"          # auto | openai | openrouter | anthropic | groq | gemini | custom | apple | local | off
 //!
 //! [hotkeys]
 //! dictation = "right-option"   # see splashdown_core::gesture::PhysicalKey
@@ -273,8 +273,7 @@ mod tests {
         Secrets {
             openai: openai.then(|| "sk".into()),
             openrouter: openrouter.then(|| "or".into()),
-            anthropic: None,
-            custom: None,
+            ..Secrets::default()
         }
     }
 
@@ -297,7 +296,8 @@ mod tests {
             s.resolve_speech(&none).unwrap(),
             SpeechChoice {
                 provider: SpeechProvider::WhisperLocal,
-                model: "nemotron".into()
+                model: "nemotron".into(),
+                base_url: None,
             }
         );
         assert_eq!(s.resolve_ai(&none).unwrap(), None);
@@ -509,6 +509,7 @@ mod tests {
         let speech = |provider| SpeechChoice {
             provider,
             model: String::new(),
+            base_url: None,
         };
         assert_eq!(
             speech(SpeechProvider::Apple).destination(),

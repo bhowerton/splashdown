@@ -44,8 +44,31 @@ pub fn speech(
             Endpoint::openai(key(&secrets.openai, "OpenAI")?),
             &choice.model,
         )),
+        SpeechProvider::Openrouter if is_transcription_model(&choice.model) => {
+            Arc::new(TranscriptionApi::new(
+                Endpoint::openrouter(key(&secrets.openrouter, "OpenRouter")?),
+                &choice.model,
+            ))
+        }
         SpeechProvider::Openrouter => Arc::new(ChatAudioTranscriber::new(
             Endpoint::openrouter(key(&secrets.openrouter, "OpenRouter")?),
+            &choice.model,
+        )),
+        SpeechProvider::Groq => Arc::new(TranscriptionApi::new(
+            Endpoint::groq(key(&secrets.groq, "Groq")?),
+            &choice.model,
+        )),
+        SpeechProvider::Gemini => Arc::new(ChatAudioTranscriber::new(
+            Endpoint::gemini(key(&secrets.gemini, "Gemini")?),
+            &choice.model,
+        )),
+        SpeechProvider::Custom => Arc::new(TranscriptionApi::new(
+            Endpoint::custom(
+                choice.base_url.clone().ok_or_else(|| {
+                    ProviderError::Unavailable("no address for the speech-to-text server".into())
+                })?,
+                secrets.custom_speech.clone(),
+            ),
             &choice.model,
         )),
         SpeechProvider::WhisperLocal => local_speech(&choice.model, models_dir)?,
@@ -58,12 +81,40 @@ pub fn speech(
     })
 }
 
+/// An OpenRouter model made for speech to text, which OpenRouter serves at
+/// `/audio/transcriptions` (`microsoft/mai-transcribe-2.5`,
+/// `openai/whisper-large-v3-turbo`), rather than a chat model that takes
+/// audio (`google/gemini-3.1-flash-lite`), which is sent the audio in a
+/// chat. Told by the name, as OpenRouter's transcription models are named.
+pub fn is_transcription_model(model: &str) -> bool {
+    let name = model
+        .rsplit('/')
+        .next()
+        .unwrap_or(model)
+        .to_ascii_lowercase();
+    [
+        "transcribe",
+        "whisper",
+        "scribe",
+        "asr",
+        "nova-",
+        "parakeet",
+        "universal-",
+        "stt",
+        "chirp",
+    ]
+    .iter()
+    .any(|part| name.contains(part))
+}
+
 pub fn text_model(choice: &AiChoice, secrets: &Secrets) -> ProviderResult<Arc<dyn TextModel>> {
     let endpoint = match choice.provider {
         AiProvider::Openai => Endpoint::openai(secrets.openai.clone().unwrap_or_default()),
         AiProvider::Openrouter => {
             Endpoint::openrouter(secrets.openrouter.clone().unwrap_or_default())
         }
+        AiProvider::Groq => Endpoint::groq(secrets.groq.clone().unwrap_or_default()),
+        AiProvider::Gemini => Endpoint::gemini(secrets.gemini.clone().unwrap_or_default()),
         AiProvider::Custom => Endpoint::custom(
             choice.base_url.clone().unwrap_or_default(),
             secrets.custom.clone(),
@@ -199,8 +250,7 @@ mod tests {
         Secrets {
             openai: openai.then(|| "sk-test".into()),
             openrouter: openrouter.then(|| "sk-or-test".into()),
-            anthropic: None,
-            custom: None,
+            ..Secrets::default()
         }
     }
 
@@ -208,6 +258,7 @@ mod tests {
         SpeechChoice {
             provider,
             model: model.into(),
+            base_url: None,
         }
     }
 
@@ -233,6 +284,38 @@ mod tests {
         let choice = speech_choice(SpeechProvider::Openrouter, "google/gemini-3.1-flash-lite");
         let stt = speech(&choice, &keys(false, true), &dir).ok().unwrap();
         assert_eq!(stt.name(), "openrouter/google/gemini-3.1-flash-lite");
+        assert!(!is_transcription_model("google/gemini-3.1-flash-lite"));
+        assert!(!is_transcription_model("openai/gpt-audio-mini"));
+        for m in [
+            "microsoft/mai-transcribe-2.5",
+            "openai/whisper-large-v3-turbo",
+            "elevenlabs/scribe-v2",
+            "deepgram/nova-3",
+            "qwen/qwen3-asr-1.7b",
+            "mistralai/voxtral-mini-transcribe-3-0",
+        ] {
+            assert!(is_transcription_model(m), "{m}");
+        }
+
+        let groq = speech_choice(SpeechProvider::Groq, "whisper-large-v3-turbo");
+        assert!(speech(&groq, &keys(true, true), &dir).is_err());
+        let with_groq = Secrets {
+            groq: Some("gsk_test".into()),
+            gemini: Some("AIza-test".into()),
+            ..Secrets::default()
+        };
+        let stt = speech(&groq, &with_groq, &dir).ok().unwrap();
+        assert_eq!(stt.name(), "groq/whisper-large-v3-turbo");
+        let gemini = speech_choice(SpeechProvider::Gemini, "gemini-3.1-flash-lite");
+        let stt = speech(&gemini, &with_groq, &dir).ok().unwrap();
+        assert_eq!(stt.name(), "gemini/gemini-3.1-flash-lite");
+
+        // A custom server needs no key, but an address.
+        let mut custom = speech_choice(SpeechProvider::Custom, "whisper-1");
+        assert!(speech(&custom, &Secrets::default(), &dir).is_err());
+        custom.base_url = Some("http://localhost:8000/v1".into());
+        let stt = speech(&custom, &Secrets::default(), &dir).ok().unwrap();
+        assert_eq!(stt.name(), "custom/whisper-1");
     }
 
     #[test]

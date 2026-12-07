@@ -77,8 +77,13 @@
 .banner { border-radius: var(--radius); padding: 10px 14px; margin-bottom: 16px; font-size: 13px; }
 .banner.warn { background: var(--warn-soft); color: var(--warn); border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent); }
 .key-row .state { display: flex; gap: 8px; align-items: center; }
-.key-row input { width: 200px; }
 .key-row .lbl { min-width: 160px; }
+.key-entry { display: flex; gap: 8px; align-items: center; flex-shrink: 0; }
+.key-entry input { width: 200px; }
+.key-entry select { max-width: 220px; }
+#key-note { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 10px 14px; }
+#key-note-text { flex: 1 1 260px; }
+.model-check.ok-text { color: var(--ok); }
 .try { display: flex; gap: 8px; }
 .try input { flex: 1; width: auto; }
 .try-out { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; white-space: pre-wrap; -webkit-user-select: text; user-select: text; }

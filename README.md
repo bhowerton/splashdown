@@ -100,7 +100,7 @@ Splashdown is local-first: a fresh install uses speech and AI models that run on
 ### On your computer, or in the cloud if you choose
 
 - **On your computer, the default:** local speech-to-text (Nemotron, which writes as you speak, or Parakeet and Whisper) plus Splashdown's built-in local model, a free download with nothing else to install. On Apple Silicon with macOS 26, Apple's on-device speech and language models work too. Ollama and LM Studio also work.
-- **Your own key, if you want one:** OpenAI, OpenRouter or Anthropic, with a monthly spending limit. You pay that provider directly; typical use costs cents a month.
+- **Your own key, if you want one:** OpenRouter, OpenAI, Anthropic, Groq or Google Gemini, with a monthly spending limit. Paste it into Settings → AI Models and Splashdown tells which one it is, checks that it works (and that the account has credit), and says what it now does. You pay that provider directly; typical use costs cents a month. Any OpenAI-compatible server works too, for speech to text and for the AI: Ollama or LM Studio on your computer, a Whisper server, or another cloud service.
 - **Quick even on an older PC.** The built-in model uses the processor's fast instructions on Windows and Intel Macs, and the graphics chip on Windows (Vulkan) where there is one. Setup times it on your computer, and if it's slow, says so and suggests a cloud key.
 - **A stand-in when the cloud fails.** If your provider is offline or out of credit, the dictation is retried on your computer, and the result says so.
 - Smaller on-device models handle cleanup well but follow instructions less reliably than cloud models, so instructions can be sent to the cloud while plain dictation stays local.
@@ -277,7 +277,7 @@ Settings → Privacy shows where your words go for your current settings. The fu
 
 - **Mac:** macOS 12 or later, Apple Silicon or Intel (any Intel Mac but the 2013 Mac Pro). Recording meetings and an app's sound needs macOS 14.2, Shortcuts actions macOS 13, and Apple's on-device models Apple Silicon and macOS 26.
 - **Windows:** Windows 10 or 11, x64. ARM PCs run it through emulation.
-- **For the AI:** a key for OpenAI, OpenRouter or Anthropic, or nothing at all with the on-device models. The built-in local model uses about 3 GB of memory; a smaller one (about 1.7 GB) suits 8 GB machines.
+- **For the AI:** a key for OpenRouter, OpenAI, Anthropic, Groq or Google Gemini, or nothing at all with the on-device models. The built-in local model uses about 3 GB of memory; a smaller one (about 1.7 GB) suits 8 GB machines.
 
 ## How well it works
 
@@ -329,7 +329,7 @@ cargo run --release -p splashdown-cli -- eval cleanup --ai openrouter
 |---|---|
 | `crates/splashdown-core` | Pipeline, prompts, sanity guard, hotkey gestures (no OS code) |
 | `crates/splashdown-audio` | Microphone capture, resampling, silence trimming |
-| `crates/splashdown-providers` | Speech-to-text and AI providers: OpenAI-compatible, OpenRouter, Anthropic, local speech-to-text (transcribe.cpp), the built-in local model, Apple; the model catalog and the natural reading voice |
+| `crates/splashdown-providers` | Speech-to-text and AI providers: OpenAI-compatible (OpenAI, Groq, Gemini, custom servers), OpenRouter, Anthropic, local speech-to-text (transcribe.cpp), the built-in local model, Apple; the model catalog and the natural reading voice |
 | `crates/splashdown-platform` | Hotkeys, text insertion, focus and selection, the overlay (`mac/`, `win/`) |
 | `crates/splashdown-apple-shim` | Swift bridge to Apple's on-device speech and language models, calendar, system voices and the computer's sound for meetings |
 | `crates/splashdown-llm` | The helper process that runs the built-in local text model (llama.cpp) |
