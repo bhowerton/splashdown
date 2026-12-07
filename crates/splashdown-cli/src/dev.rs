@@ -101,6 +101,10 @@ pub(crate) enum DevCommand {
         /// Text it's about, as if selected.
         #[arg(long)]
         selection: Option<String>,
+        /// Let the answer search the web (OpenRouter models only), and
+        /// list the pages it used.
+        #[arg(long)]
+        web: bool,
         #[command(flatten)]
         providers: ProviderOpts,
     },
@@ -375,6 +379,7 @@ pub(crate) fn run(command: DevCommand) -> Result<()> {
         DevCommand::Ask {
             question,
             selection,
+            web,
             providers,
         } => {
             let setup = Setup::new_text_only(&providers)?;
@@ -386,6 +391,7 @@ pub(crate) fn run(command: DevCommand) -> Result<()> {
                 selection,
                 user_name: setup.settings.general.user_name.clone(),
                 today: splashdown_core::prompt::today(chrono::Local::now().date_naive()),
+                web,
                 ..Default::default()
             };
             let request = splashdown_core::ask::request(&question, &context);
@@ -403,6 +409,12 @@ pub(crate) fn run(command: DevCommand) -> Result<()> {
                 print!("{}", completion.text);
             }
             println!();
+            if !completion.sources.is_empty() {
+                println!("\nSources:");
+                for source in &completion.sources {
+                    println!("  {} ({})", source.title, source.url);
+                }
+            }
         }
         DevCommand::Instruct {
             instruction,

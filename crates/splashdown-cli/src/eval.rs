@@ -1,5 +1,5 @@
 //! Eval harness: scores the AI pass, spoken commands, voice actions,
-//! Compose, hooks' instructions and speech-to-text, so defaults and prompts are chosen from
+//! Compose, Ask's web searches, hooks' instructions and speech-to-text, so defaults and prompts are chosen from
 //! data, not guesses. The cases are in eval/*.toml (each file's header
 //! says its fields); results go in eval/README.md.
 //!
@@ -9,6 +9,7 @@
 //! subcommand to `EvalCommand`, and its cases in eval/.
 
 mod actions;
+mod ask;
 mod cleanup;
 mod commands;
 mod compose;
@@ -31,6 +32,7 @@ use splashdown_core::{Fallback, Mode, Pipeline, PromptContext, TextJob};
 use crate::opts::{self, ProviderOpts};
 
 use self::actions::*;
+use self::ask::*;
 use self::cleanup::*;
 use self::commands::*;
 use self::compose::*;
@@ -109,6 +111,20 @@ pub enum EvalCommand {
     /// said, and changes to them.
     Compose {
         #[arg(long, default_value = "eval/compose.toml")]
+        cases: PathBuf,
+        #[arg(long)]
+        filter: Option<String>,
+        #[arg(short, long)]
+        verbose: bool,
+        #[arg(long, value_delimiter = ',')]
+        models: Vec<String>,
+        #[command(flatten)]
+        providers: ProviderOpts,
+    },
+    /// Score Ask on eval/ask.toml: whether it searches the web when a
+    /// question needs it, and only then (an OpenRouter model).
+    Ask {
+        #[arg(long, default_value = "eval/ask.toml")]
         cases: PathBuf,
         #[arg(long)]
         filter: Option<String>,
@@ -245,6 +261,20 @@ pub async fn run(cmd: EvalCommand) -> Result<()> {
             let cases = filtered(&file.case, filter.as_deref(), |c| &c.id);
             for run in model_runs(&models, &providers) {
                 compose(&cases, verbose, &run).await?;
+            }
+            Ok(())
+        }
+        EvalCommand::Ask {
+            cases,
+            filter,
+            verbose,
+            models,
+            providers,
+        } => {
+            let file: AskFile = read_cases(&cases)?;
+            let cases = filtered(&file.case, filter.as_deref(), |c| &c.id);
+            for run in model_runs(&models, &providers) {
+                ask(&cases, verbose, &run).await?;
             }
             Ok(())
         }

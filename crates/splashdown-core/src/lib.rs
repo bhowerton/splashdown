@@ -42,6 +42,6 @@ pub use pipeline::{
 };
 pub use prompt::{CleanupLevel, PromptContext};
 pub use provider::{
-    Completion, OnText, ProviderError, ProviderResult, SpeechStream, SpeechToText, SttHints,
-    TextModel, TextRequest, Transcript, Usage,
+    Completion, OnText, ProviderError, ProviderResult, Source, SpeechStream, SpeechToText,
+    SttHints, TextModel, TextRequest, Transcript, Usage, WEB_SEARCH_RULE,
 };

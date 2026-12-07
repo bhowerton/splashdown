@@ -28,6 +28,8 @@ function renderPrivacy() {
     $("pv-ai").textContent += ` · instructions: ${state.resolved_instructions}`;
     $("pv-ai-badge").append(badge(`Instructions sent to ${state.resolved_instructions.split(" · ")[0]}`, "warn"));
   }
+  // Only while Ask can search: the switch is on and its model is OpenRouter's.
+  $("pv-web-row").hidden = !(s.ai.ask_web_search && state.ask_can_search);
   const withContext = (state.presets ?? []).filter((p) => p.field_context).map((p) => p.name);
   $("pv-context").textContent = withContext.length
     ? `Sent for reference with the ${withContext.join(", ")} preset${withContext.length === 1 ? "" : "s"} (up to 1,000 characters).`

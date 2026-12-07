@@ -108,6 +108,7 @@ pub(super) async fn judged_first(
         ),
         temperature: 0.0,
         max_tokens: 5,
+        web_search: false,
         json_schema: None,
     };
     let answer = model.complete(&request).await.ok()?.text;

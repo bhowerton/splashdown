@@ -84,6 +84,11 @@ impl TextModel for FallbackModel {
         self.primary.supports_json_schema()
     }
 
+    /// The primary's: a stand-in answers without the web.
+    fn can_search_web(&self) -> bool {
+        self.primary.can_search_web()
+    }
+
     fn context_window(&self) -> usize {
         self.primary.context_window()
     }
@@ -208,11 +213,34 @@ mod tests {
         async fn complete(&self, _: &TextRequest) -> ProviderResult<Completion> {
             Ok(Completion {
                 text: "Done.".into(),
+                sources: Vec::new(),
                 usage: Usage::FREE,
             })
         }
         fn supports_json_schema(&self) -> bool {
             false
+        }
+        fn context_window(&self) -> usize {
+            1000
+        }
+    }
+
+    /// Says it can search the web.
+    struct Searching;
+
+    #[async_trait]
+    impl TextModel for Searching {
+        fn name(&self) -> String {
+            "searching".into()
+        }
+        async fn complete(&self, _: &TextRequest) -> ProviderResult<Completion> {
+            Err(ProviderError::Network("offline".into()))
+        }
+        fn supports_json_schema(&self) -> bool {
+            false
+        }
+        fn can_search_web(&self) -> bool {
+            true
         }
         fn context_window(&self) -> usize {
             1000
@@ -230,8 +258,19 @@ mod tests {
             user: String::new(),
             temperature: 0.0,
             max_tokens: 10,
+            web_search: false,
             json_schema: None,
         };
+        assert!(
+            !Local.can_search_web(),
+            "models can't search unless they say"
+        );
+        assert!(!model.can_search_web());
+        let searching = FallbackModel {
+            primary: Arc::new(Searching),
+            backup: Arc::new(Local),
+        };
+        assert!(searching.can_search_web(), "the primary's answer");
         let done = futures_executor::block_on(model.complete(&req)).unwrap();
         assert_eq!(done.text, "Done.");
         assert!((done.usage.cost_usd - 0.01).abs() < 1e-12);

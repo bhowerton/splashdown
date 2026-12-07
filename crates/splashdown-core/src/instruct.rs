@@ -184,6 +184,7 @@ pub fn request(
         user: blocks(instruction, text, about),
         temperature: TEMPERATURE,
         max_tokens: reply_tokens(window),
+        web_search: false,
         json_schema: None,
     }
 }
@@ -221,6 +222,7 @@ fn part_request(
         user,
         temperature: TEMPERATURE,
         max_tokens: note_tokens(window),
+        web_search: false,
         json_schema: None,
     }
 }
@@ -689,6 +691,7 @@ mod tests {
             };
             Ok(Completion {
                 text,
+                sources: Vec::new(),
                 usage: Usage::priced(0.01),
             })
         }

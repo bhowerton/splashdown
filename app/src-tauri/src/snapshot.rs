@@ -109,6 +109,11 @@ pub struct Snapshot {
     /// Whether "send instructions to the cloud" could apply: cleanup is
     /// local and a cloud key is saved.
     pub(super) can_route_instructions: bool,
+    /// The model that answers Ask ("OpenRouter · model"), if any: the one
+    /// for instructions, else the main one.
+    pub(super) resolved_ask: Option<String>,
+    /// Ask's model can search the web (an OpenRouter model).
+    pub(super) ask_can_search: bool,
     pub(super) engine_error: Option<String>,
     /// What cloud providers have cost, and where that stands against the
     /// budget.
@@ -284,6 +289,14 @@ pub(super) fn snapshot(
     let resolved_speech = speech
         .map(|c| with_model(c.provider.label(), &c.model))
         .map_err(|e| e.to_string());
+    let instructions = settings.resolve_instruction_ai_with(&secrets, on_device);
+    let ask_choice = instructions
+        .clone()
+        .or_else(|| ai.as_ref().ok().cloned().flatten());
+    let ask_can_search = ask_choice
+        .as_ref()
+        .is_some_and(|c| c.provider == AiProvider::Openrouter);
+    let resolved_ask = ask_choice.map(|c| with_model(c.provider.label(), &c.model));
     let resolved_ai = ai
         .map(|c| match c {
             Some(c) => with_model(c.provider.label(), &c.model),
@@ -291,9 +304,7 @@ pub(super) fn snapshot(
         })
         .map_err(|e| e.to_string());
 
-    let resolved_instructions = settings
-        .resolve_instruction_ai_with(&secrets, on_device)
-        .map(|c| with_model(c.provider.label(), &c.model));
+    let resolved_instructions = instructions.map(|c| with_model(c.provider.label(), &c.model));
     let can_route_instructions = {
         let mut on = settings.clone();
         on.ai.cloud_for_instructions = true;
@@ -322,6 +333,8 @@ pub(super) fn snapshot(
         ai_destination,
         resolved_instructions,
         can_route_instructions,
+        resolved_ask,
+        ask_can_search,
         engine_error,
         spending: Spending {
             month: crate::spend::shared().this_month(chrono::Local::now()),

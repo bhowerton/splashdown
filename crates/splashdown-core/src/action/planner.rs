@@ -180,6 +180,7 @@ pub fn request(said: &str, ctx: &PlanContext, enabled: Option<&[&str]>) -> TextR
         temperature: 0.0,
         // Room for an email body written from the selection.
         max_tokens: 400 + selection_chars,
+        web_search: false,
         json_schema: Some(schema(&specs, &ctx.mine)),
     }
 }

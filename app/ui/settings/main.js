@@ -80,6 +80,7 @@ function renderManaged() {
   const theirs = [
     [m.local_only, ["pv-local"]],
     [m.no_history, ["hist-keep", "hist-audio"]],
+    [m.no_ask_web, ["ai-ask-web"]],
     [!!m.updates, ["gen-updates"]],
     [!!m.shared_vocabulary, ["shared-words-choose", "shared-words-stop", "shared-words-start", "shared-words-join"]],
   ];
@@ -272,6 +273,7 @@ function collect() {
   s.ai.provider = aiProvider;
   s.ai.base_url = $("ai-url").value.trim() || null;
   s.ai.cloud_for_instructions = $("ai-route").checked;
+  s.ai.ask_web_search = $("ai-ask-web").checked;
   return s;
 }
 

@@ -4,14 +4,15 @@
 //! asked from, Copy puts it on the clipboard. A question typed into the
 //! panel, or asked again while it's open, follows on from the ones before.
 //! It also shows what was asked of selected text that can't be changed
-//! where it is (`show`).
+//! where it is (`show`). When the user allows it, an answer may search the
+//! web (`web_allowed`), and the pages it used are listed under it.
 
 use splashdown_core::sync::Locked;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use serde::Serialize;
-use splashdown_core::TextModel;
 use splashdown_core::ask::AskContext;
+use splashdown_core::{Source, TextModel};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 pub const WINDOW: &str = "ask";
@@ -33,6 +34,18 @@ pub struct Question {
     /// Read the answer aloud as it's written ("read me a summary of
     /// this"); `context.spoken` should be set too.
     pub speak: bool,
+    /// A question the web may help answer (Ask itself, not a translation
+    /// or a reading): its typed follow-ups may search the web too, when
+    /// the user allows it then. Whether this one may is `context.web`.
+    pub may_search: bool,
+}
+
+/// Whether Ask may search the web now with `model`: the user turned it on
+/// (an organization's `AskWebSearch=false` is already applied to settings
+/// wherever they're loaded or saved), local-only mode is off, and the model
+/// can search.
+pub fn web_allowed(settings: &splashdown_config::Settings, model: &dyn TextModel) -> bool {
+    settings.ai.ask_web_search && !settings.general.local_only && model.can_search_web()
 }
 
 /// An earlier question and its answer, shown above the current one.
@@ -40,6 +53,8 @@ pub struct Question {
 pub struct Turn {
     pub question: String,
     pub answer: String,
+    /// Web pages the answer used.
+    pub sources: Vec<Source>,
 }
 
 /// What the panel shows.
@@ -56,6 +71,11 @@ pub struct Shown {
     /// The app Insert pastes into.
     pub app: Option<String>,
     pub notes: usize,
+    /// Web pages the answer used.
+    pub sources: Vec<Source>,
+    /// The web could have been searched, but a model on this computer
+    /// stood in for the cloud one, so it wasn't.
+    pub without_web: bool,
 }
 
 #[derive(Default)]
@@ -68,6 +88,9 @@ struct Panel {
     /// The last question's context and model, for a typed follow-up.
     context: Option<AskContext>,
     model: Option<Arc<dyn TextModel>>,
+    /// The conversation's typed follow-ups may search the web (see
+    /// `Question::may_search`).
+    may_search: bool,
 }
 
 fn panel() -> std::sync::MutexGuard<'static, Panel> {
@@ -94,6 +117,7 @@ pub fn ask(app: &AppHandle, mut q: Question) {
                 earlier.push(Turn {
                     question: before.question.clone(),
                     answer: before.answer.clone(),
+                    sources: before.sources.clone(),
                 });
             }
             let drop = earlier.len().saturating_sub(EARLIER);
@@ -113,6 +137,7 @@ pub fn ask(app: &AppHandle, mut q: Question) {
         panel.target = q.target.clone();
         panel.context = Some(q.context.clone());
         panel.model = Some(q.model.clone());
+        panel.may_search = q.may_search;
         panel.asked
     };
     let request = splashdown_core::ask::request(&q.question, &q.context);
@@ -173,7 +198,12 @@ pub fn ask(app: &AppHandle, mut q: Question) {
             }
             panel.shown.done = true;
             match result {
-                Ok(completion) => panel.shown.answer = completion.text.trim().to_string(),
+                Ok(completion) => {
+                    panel.shown.answer = completion.text.trim().to_string();
+                    panel.shown.sources = completion.sources;
+                    // `context.web` is only set for a model that can search.
+                    panel.shown.without_web = q.context.web && completion.usage.on_device_fallback;
+                }
                 Err(e) => {
                     tracing::warn!("ask failed: {e}");
                     panel.shown.error = Some(crate::errors::pipeline(
@@ -221,6 +251,7 @@ pub fn show(app: &AppHandle, w: Written) {
         panel.target = w.target;
         panel.context = Some(w.context);
         panel.model = w.model;
+        panel.may_search = false;
     }
     crate::reading::stop();
     open(app);
@@ -317,22 +348,31 @@ pub fn ask_followup(question: String, app: AppHandle) -> Result<(), String> {
     if question.is_empty() {
         return Ok(());
     }
-    let (context, model, target) = {
+    let (context, model, target, may_search) = {
         let panel = panel();
         (
             panel.context.clone(),
             panel.model.clone(),
             panel.target.clone(),
+            panel.may_search,
         )
     };
     let (Some(mut context), Some(model)) = (context, model) else {
         return Err("Ask a question with the dictation key and A first.".into());
     };
     let context_spoken = context.spoken;
-    context.notes = app
+    let settings = app
         .try_state::<crate::state::AppState>()
-        .map(|s| crate::notes::excerpts_for(&s.settings().notes, &question))
+        .map(|s| s.settings());
+    context.notes = settings
+        .as_ref()
+        .map(|s| crate::notes::excerpts_for(&s.notes, &question))
         .unwrap_or_default();
+    // As the setting is now, not when the conversation began.
+    context.web = may_search
+        && settings
+            .as_ref()
+            .is_some_and(|s| web_allowed(s, model.as_ref()));
     ask(
         &app,
         Question {
@@ -342,9 +382,32 @@ pub fn ask_followup(question: String, app: AppHandle) -> Result<(), String> {
             target,
             // Read too, when the conversation's answers are being read.
             speak: context_spoken,
+            may_search,
         },
     );
     Ok(())
+}
+
+/// Whether `url` is a web page the panel lists under an answer, the
+/// current one or an earlier one.
+fn lists(shown: &Shown, url: &str) -> bool {
+    splashdown_core::provider::web_host(url).is_some()
+        && shown
+            .earlier
+            .iter()
+            .flat_map(|t| &t.sources)
+            .chain(&shown.sources)
+            .any(|s| s.url == url)
+}
+
+/// A source under an answer, clicked: opens the page in the browser, if
+/// it's one the panel lists.
+#[tauri::command]
+pub fn ask_open_source(url: String) -> Result<(), String> {
+    if !lists(&panel().shown, &url) {
+        return Err("That page isn't listed anymore.".into());
+    }
+    splashdown_platform::open_url(&url).map_err(|e| e.to_string())
 }
 
 /// Esc or Close: hides the panel and gives focus back.
@@ -353,5 +416,31 @@ pub fn ask_close(app: AppHandle) {
     hide(&app);
     if let Some((pid, _)) = panel().target.clone() {
         let _ = splashdown_platform::activate_app(pid);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_listed_web_page_opens() {
+        let page = |url: &str| Source {
+            title: "Page".into(),
+            url: url.into(),
+        };
+        let shown = Shown {
+            earlier: vec![Turn {
+                question: "q".into(),
+                answer: "a".into(),
+                sources: vec![page("https://a.example/old")],
+            }],
+            sources: vec![page("https://b.example/new"), page("ftp://c.example/x")],
+            ..Shown::default()
+        };
+        assert!(lists(&shown, "https://a.example/old"));
+        assert!(lists(&shown, "https://b.example/new"));
+        assert!(!lists(&shown, "https://b.example/other"));
+        assert!(!lists(&shown, "ftp://c.example/x"), "not a web page");
     }
 }

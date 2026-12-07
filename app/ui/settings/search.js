@@ -29,6 +29,7 @@ const SEARCH_SYNONYMS = [
   ["command", "action"],
   ["delete", "forget", "clear"],
   ["recording", "audio"],
+  ["web", "internet", "online", "look up"],
 ];
 
 /** The tab that was open when a search began, to go back to. */

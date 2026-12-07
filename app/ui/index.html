@@ -437,6 +437,8 @@
         <div class="row note-row" id="apple-ai-note" hidden><span class="lbl"><small></small></span></div>
         <label class="row" id="ai-route-row" hidden><span class="lbl">Send instructions to the cloud<small id="ai-route-note"></small></span>
           <input id="ai-route" type="checkbox" class="switch" data-setting></label>
+        <label class="row" id="ai-ask-web-row"><span class="lbl">Let Ask look things up on the web<small>When a question needs current information, the AI searches the web and lists the pages it used. Each search costs about a cent on your OpenRouter key.</small><small id="ai-ask-web-note" class="ask-web-note" hidden></small></span>
+          <input id="ai-ask-web" type="checkbox" class="switch" data-setting></label>
         <div class="row note-row"><span class="lbl"><small>Using now: <b id="resolved-ai"></b></small></span></div>
       </div>
 
@@ -602,6 +604,7 @@
         <div class="gh">Where your words go</div>
         <div class="row"><span class="lbl">Speech to text<small id="pv-speech"></small></span><span id="pv-speech-badge"></span></div>
         <div class="row"><span class="lbl">Cleanup &amp; formatting<small id="pv-ai"></small></span><span id="pv-ai-badge"></span></div>
+        <div class="row" id="pv-web-row" hidden><span class="lbl">Web searches, when you ask a question<small>For a question that needs it, the AI's search queries go through OpenRouter to a web search service. A query can contain words from your question.</small></span><span class="badge warn">Sent to OpenRouter</span></div>
         <div class="row"><span class="lbl">Live preview while you speak<small>Always runs on this computer</small></span><span class="badge ok">On this computer</span></div>
       </div>
       <div class="group">

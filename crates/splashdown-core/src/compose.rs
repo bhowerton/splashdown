@@ -223,6 +223,7 @@ pub fn revise_dictated(draft: &str, change: &str, ctx: &ComposeContext) -> TextR
         user: user.trim_end().to_string(),
         temperature: 0.3,
         max_tokens: 600 + draft.chars().count() as u32 / 3,
+        web_search: false,
         json_schema: None,
     }
 }
@@ -396,6 +397,7 @@ fn build(ctx: &ComposeContext, revision: Option<(&str, &str)>, asked: &str) -> T
         user: user.trim_end().to_string(),
         temperature: 0.4,
         max_tokens,
+        web_search: false,
         json_schema: None,
     }
 }
@@ -893,6 +895,7 @@ mod tests {
             };
             Ok(Completion {
                 text: text.to_string(),
+                sources: Vec::new(),
                 usage: Usage::priced(0.0002),
             })
         }

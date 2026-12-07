@@ -5,7 +5,9 @@
 // asked from; Esc closes.
 
 /** What the panel shows (`ask::Shown`). */
-let shown = { earlier: [], question: "", answer: "", done: false, error: null, app: null, notes: 0 };
+let shown = {
+  earlier: [], question: "", answer: "", done: false, error: null, app: null, notes: 0, sources: [], without_web: false,
+};
 /** Something is being read aloud (`reading.rs`). */
 let reading = false;
 
@@ -15,6 +17,47 @@ function renderRead() {
   button.disabled = !reading && !ready;
   button.textContent = reading ? "Stop reading" : "Read aloud";
   button.setAttribute("aria-pressed", String(reading));
+}
+
+/** A page's site, e.g. "example.com", for the sources row. */
+function host(url) {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+}
+
+/** The "Sources" row under an answer: one button per web page it used,
+ *  which opens it in the browser (the Rust side opens only a page the
+ *  panel lists). The titles are web text, so they only ever go in as
+ *  text. */
+function sourcesRow(sources) {
+  if (!sources?.length) return null;
+  const row = document.createElement("div");
+  row.className = "ak-sources";
+  row.setAttribute("role", "group");
+  row.setAttribute("aria-label", "Sources");
+  const label = document.createElement("span");
+  label.className = "ak-sources-label";
+  label.textContent = "Sources";
+  row.append(label);
+  for (const s of sources) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "ak-source";
+    const title = document.createElement("span");
+    title.className = "ak-source-title";
+    title.textContent = s.title;
+    const site = document.createElement("span");
+    site.className = "ak-source-host";
+    site.textContent = host(s.url);
+    b.append(title, site);
+    b.title = `Open ${s.url}`;
+    b.addEventListener("click", () => invoke("ask_open_source", { url: s.url }).catch((e) => toast(String(e), true)));
+    row.append(b);
+  }
+  return row;
 }
 
 function render() {
@@ -30,6 +73,8 @@ function render() {
       a.className = "ak-answer";
       a.textContent = turn.answer;
       block.append(q, a);
+      const sources = sourcesRow(turn.sources);
+      if (sources) block.append(sources);
       return block;
     }),
   );
@@ -40,11 +85,15 @@ function render() {
   answer.textContent =
     shown.error || shown.answer || (shown.done ? "No answer came back. Try asking again." : "Thinking…");
   const ready = shown.done && !shown.error && Boolean(shown.answer);
+  const sources = ready ? sourcesRow(shown.sources) : null;
+  $("ak-sources").replaceChildren(...(sources ? [sources] : []));
   $("ak-copy").disabled = !ready;
   $("ak-insert").disabled = !ready || !shown.app;
   $("ak-insert").textContent = shown.app ? `Insert into ${shown.app}` : "Insert";
   const notes = shown.notes ? `Used ${plural(shown.notes, "matching note")}` : "";
-  $("ak-note").textContent = notes;
+  const offline = shown.without_web ? "Written on this computer, without the web" : "";
+  $("ak-note").textContent = [offline, notes].filter(Boolean).join(" · ");
+  $("ak-note").title = $("ak-note").textContent;
   renderRead();
   const follow = $("ak-follow-input");
   follow.disabled = !shown.done;

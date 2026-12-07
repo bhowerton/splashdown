@@ -23,6 +23,9 @@ pub struct AiSettings {
     /// spoken instructions and edits of selected text to a cloud model
     /// instead, if a key is saved. Plain dictation stays local.
     pub cloud_for_instructions: bool,
+    /// Ask may search the web when a question needs current information
+    /// (OpenRouter models only). Off unless the user turns it on.
+    pub ask_web_search: bool,
     /// How long the built-in model took to tidy up a typical dictation on
     /// this computer, in milliseconds (the setup guide measures it).
     pub local_ms: Option<u32>,

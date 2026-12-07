@@ -280,6 +280,7 @@ impl Controller {
                 .map(|f| f.app.name.clone()),
             user_name: engine.context.user_name.clone(),
             today: splashdown_core::prompt::today(chrono::Local::now().date_naive()),
+            web: false,
             ..Default::default()
         };
         crate::ask::show(
@@ -538,6 +539,7 @@ impl Controller {
             app_name: engine.share_app_name.then(|| focus.app.name.clone()),
             user_name: engine.context.user_name.clone(),
             today: splashdown_core::prompt::today(chrono::Local::now().date_naive()),
+            web: false,
             ..Default::default()
         };
         tracing::info!("translating a selection into {language} in the Ask panel");
@@ -549,6 +551,7 @@ impl Controller {
                 model,
                 target: Some((focus.app.pid, focus.app.name.clone())),
                 speak: false,
+                may_search: false,
             },
         );
         self.ui.hide();

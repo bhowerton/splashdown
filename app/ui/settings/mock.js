@@ -12,7 +12,7 @@ async function mockInvoke(cmd, args) {
   const base = {
     settings: {
       speech: { provider: "auto", model: null },
-      ai: { provider: "auto", model: null, base_url: null, fallback_models: null },
+      ai: { provider: "auto", model: null, base_url: null, fallback_models: null, ask_web_search: false },
       general: { user_name: "Alex", language: null, vocabulary: ["Tauri", "OpenRouter", "Priya"], learned_words: ["Priya"], live_preview: null, keep_history: null, project_files_in_protected: false, check_for_updates: null },
       hotkeys: { dictation: null, instruction: null },
       presets: null,
@@ -67,6 +67,8 @@ async function mockInvoke(cmd, args) {
     engine_error: null,
     resolved_instructions: null,
     can_route_instructions: true,
+    resolved_ask: "OpenRouter · google/gemini-2.5-flash-lite",
+    ask_can_search: true,
     downloads: [],
     speech_loading: false,
     apple: { speech: "ready", speech_detail: "", language_model: true, language_model_detail: "" },

@@ -78,6 +78,7 @@ impl Pipeline {
             user: prompt.user,
             temperature: TEMPERATURE,
             max_tokens: prompt.max_tokens,
+            web_search: false,
             json_schema: None,
         };
         let source = [job.content.as_str(), instruction, selection].join("\n");

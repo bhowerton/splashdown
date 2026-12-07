@@ -67,10 +67,28 @@ function renderProviders() {
   $("ai-route-note").textContent = routing && !state.resolved_instructions
     ? "Not in use: needs cleanup on this computer, an OpenAI or OpenRouter key, and local-only mode off"
     : `Plain dictation stays on this computer. Spoken instructions (“format as an email”) and edits of selected text go to ${cloud ?? "your cloud provider"}, which follows them more reliably.`;
+  renderAskWeb();
   setValue($("ai-model"), s.ai.model);
   $("ai-model").placeholder = defaultModel("ai", s.ai.provider);
   fillList("ai-models", SUGGESTIONS.ai[s.ai.provider]);
   $("resolved-ai").textContent = resolved(state.resolved_ai);
+}
+
+/** "Let Ask look things up on the web", and a quiet line under it when
+ *  Ask can't search: local-only mode, or the model that answers Ask
+ *  (state.resolved_ask) isn't OpenRouter's. */
+function renderAskWeb() {
+  $("ai-ask-web").checked = !!state.settings.ai.ask_web_search;
+  const note = $("ai-ask-web-note");
+  const name = state.resolved_ask?.split(" · ")[0];
+  let text = "";
+  if (state.settings.general.local_only) {
+    text = "Local-only mode is on, so Ask doesn't search the web.";
+  } else if (name && !state.ask_can_search) {
+    text = `Ask is answered by ${name} right now, which can't search the web. Searching works when the AI is an OpenRouter model.`;
+  }
+  note.textContent = text;
+  note.hidden = !text;
 }
 
 /** A provider the backend resolved (Rust `Result` as JSON) as display text. */

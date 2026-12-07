@@ -190,6 +190,7 @@ pub fn request(
         temperature: 0.0,
         // Room for a rewritten (or translated) last dictation.
         max_tokens: 160 + last_chars,
+        web_search: false,
         json_schema: Some(json!({
             "type": "object",
             "properties": {

@@ -107,7 +107,7 @@ Splashdown is local-first: a fresh install uses speech and AI models that run on
 
 ### Ask a question
 
-- **Hold the key, press A, ask.** "What's the German word for deadline?", or select text first and ask "what does this say?". The answer appears in a small panel with Insert and Copy, and can draw on your notes ("what did we decide about the launch?"). Follow-ups carry on the conversation.
+- **Hold the key, press A, ask.** "What's the German word for deadline?", or select text first and ask "what does this say?". The answer appears in a small panel with Insert and Copy, and can draw on your notes ("what did we decide about the launch?"). Follow-ups carry on the conversation. With an OpenRouter key you can let Ask look things up on the web (off by default): for a question that needs current information it searches, and lists the pages it used under the answer.
 
 ### Write it for me
 

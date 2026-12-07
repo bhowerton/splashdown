@@ -678,6 +678,7 @@ async fn prepare_ask(
         earlier,
         cite_numbers: asker == Asker::Notes,
         spoken: false,
+        web: false,
         ..Default::default()
     };
     Ok(Prepared {

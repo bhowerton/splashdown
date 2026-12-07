@@ -4,6 +4,7 @@ What changed in each release of Splashdown. Downloads are on the [releases page]
 
 ## Unreleased
 
+- **Ask can look things up on the web.** Turn on Settings → AI Models → Let Ask look things up on the web, and a question that needs current information ("what's the latest version of Rust?") is answered from a web search, with the pages it used listed under the answer; click one to open it in your browser. The AI decides when a search is needed, so a question about text you selected or about your notes is answered as before. It's off until you turn it on, works when Ask is answered by an OpenRouter model, and costs about a cent a search on your key. The searches go through OpenRouter to a web search service, and a search can contain words from your question. An organization can turn it off for its computers (`AskWebSearch`, see docs/TEAMS.md).
 - **Two libraries with reported flaws are updated.** One could stop the app on a specially made web address; the other's flaw is in a part Splashdown doesn't use. Neither is known to have affected anyone.
 
 ## 0.13.3 — 2026-11-12

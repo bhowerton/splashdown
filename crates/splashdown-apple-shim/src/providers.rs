@@ -61,6 +61,7 @@ impl TextModel for AppleLanguageModel {
         match code {
             ffi::OK => Ok(Completion {
                 text,
+                sources: Vec::new(),
                 usage: Usage::FREE,
             }),
             ffi::TOO_LONG => Err(ProviderError::TooLong),

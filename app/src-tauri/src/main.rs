@@ -228,6 +228,7 @@ fn main() {
             ask::ask_copy,
             ask::ask_close,
             ask::ask_followup,
+            ask::ask_open_source,
             compose::compose_state,
             compose::compose_change,
             compose::compose_version,

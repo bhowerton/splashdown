@@ -150,6 +150,7 @@ mod tests {
             user: "<transcript>\num so I think uh we should ship it on friday\n</transcript>".into(),
             temperature: 0.2,
             max_tokens: 200,
+            web_search: false,
             json_schema: None,
         }))
         .expect("completion");

@@ -2,7 +2,10 @@
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
-use splashdown_core::{Completion, OnText, ProviderError, ProviderResult, TextModel, TextRequest};
+use splashdown_core::{
+    Completion, OnText, ProviderError, ProviderResult, Source, TextModel, TextRequest,
+    WEB_SEARCH_RULE,
+};
 
 use crate::endpoint::{Endpoint, Flavor, Streamed, chat_content, truncate};
 
@@ -99,6 +102,16 @@ impl ChatModel {
             // Report each request's actual cost in the reply.
             body["usage"] = json!({ "include": true });
         }
+        if self.can_search_web() && req.web_search {
+            // OpenRouter runs the search itself; the model decides whether
+            // to, and the pages it used come back as annotations. Only a
+            // model with the tool is told it can search.
+            body["messages"][0]["content"] = json!(format!("{}\n\n{WEB_SEARCH_RULE}", req.system));
+            body["tools"] = json!([{
+                "type": "openrouter:web_search",
+                "parameters": { "max_results": 3, "max_uses": 3 },
+            }]);
+        }
         if self.endpoint.flavor() == Flavor::OpenRouter && !self.fallbacks.is_empty() {
             let mut models = vec![self.model.clone()];
             models.extend(self.fallbacks.iter().cloned());
@@ -127,6 +140,7 @@ impl TextModel for ChatModel {
         Ok(Completion {
             text: chat_content(&json)?,
             usage: self.usage(&json),
+            sources: sources(&json["choices"][0]["message"]["annotations"]),
         })
     }
 
@@ -149,6 +163,7 @@ impl TextModel for ChatModel {
                     return Ok(Completion {
                         text: chat_content(&json)?,
                         usage: self.usage(&json),
+                        sources: sources(&json["choices"][0]["message"]["annotations"]),
                     });
                 }
             };
@@ -183,6 +198,7 @@ impl TextModel for ChatModel {
                     return Ok(Completion {
                         usage: self.usage(&reply.usage),
                         text: reply.text,
+                        sources: reply.sources,
                     });
                 }
             }
@@ -195,8 +211,38 @@ impl TextModel for ChatModel {
         self.endpoint.flavor() != Flavor::Custom
     }
 
+    /// OpenRouter's server-side web search; other endpoints have none here.
+    fn can_search_web(&self) -> bool {
+        self.endpoint.flavor() == Flavor::OpenRouter
+    }
+
     fn context_window(&self) -> usize {
         self.context_window
+    }
+}
+
+/// The web pages in a reply's `annotations` (OpenRouter's web search):
+/// web URLs only, each once, in order, at most `Source::MAX`.
+fn sources(annotations: &Value) -> Vec<Source> {
+    let mut list = Vec::new();
+    add_sources(&mut list, annotations);
+    list
+}
+
+/// Adds the web pages in `annotations` to `list` (see `sources`).
+fn add_sources(list: &mut Vec<Source>, annotations: &Value) {
+    let Some(annotations) = annotations.as_array() else {
+        return;
+    };
+    for a in annotations {
+        let citation = &a["url_citation"];
+        let Some(url) = citation["url"].as_str() else {
+            continue;
+        };
+        let title = citation["title"].as_str().unwrap_or_default();
+        if let Some(source) = Source::new(title, url) {
+            Source::add(list, source);
+        }
     }
 }
 
@@ -204,6 +250,8 @@ impl TextModel for ChatModel {
 #[derive(Default)]
 struct StreamedReply {
     text: String,
+    /// Web pages the search used, from the chunks' annotations.
+    sources: Vec<Source>,
     /// The chunk that reported usage (the last one).
     usage: Value,
     /// A reason to stop arrived (a `finish_reason`, or `[DONE]`): the reply
@@ -235,6 +283,10 @@ impl StreamedReply {
         if chunk["choices"][0]["finish_reason"].is_string() {
             self.finished = true;
         }
+        add_sources(
+            &mut self.sources,
+            &chunk["choices"][0]["delta"]["annotations"],
+        );
         match chunk["choices"][0]["delta"]["content"].as_str() {
             Some(delta) if !delta.is_empty() => {
                 self.text.push_str(delta);
@@ -255,6 +307,7 @@ mod tests {
             user: "usr".into(),
             temperature: 0.2,
             max_tokens: 300,
+            web_search: false,
             json_schema: None,
         }
     }
@@ -316,6 +369,112 @@ mod tests {
                 .is_err()
         );
         assert!(!reply.transient);
+    }
+
+    #[test]
+    fn only_openrouter_searches_the_web() {
+        let web = TextRequest {
+            web_search: true,
+            ..req()
+        };
+        let m = ChatModel::new(Endpoint::openrouter("k"), "a/model");
+        assert!(m.can_search_web());
+        let system = m.body(&web)["messages"][0]["content"].clone();
+        assert_eq!(system, format!("sys\n\n{WEB_SEARCH_RULE}"));
+        assert_eq!(m.body(&req())["messages"][0]["content"], "sys");
+        assert_eq!(
+            m.body(&web)["tools"],
+            json!([{
+                "type": "openrouter:web_search",
+                "parameters": { "max_results": 3, "max_uses": 3 },
+            }])
+        );
+        assert!(m.body(&req()).get("tools").is_none());
+        for m in [
+            ChatModel::new(Endpoint::openai("k"), "gpt-4.1-nano"),
+            ChatModel::new(Endpoint::custom("http://localhost:11434/v1", None), "llama"),
+        ] {
+            assert!(!m.can_search_web());
+            assert!(m.body(&web).get("tools").is_none());
+            assert_eq!(m.body(&web)["messages"][0]["content"], "sys");
+        }
+    }
+
+    fn citation(url: &str, title: Option<&str>) -> Value {
+        let mut c = json!({
+            "url": url,
+            "content": "A snippet.",
+            "start_index": 0,
+            "end_index": 0,
+            "uncited": true,
+        });
+        if let Some(title) = title {
+            c["title"] = json!(title);
+        }
+        json!({ "type": "url_citation", "url_citation": c })
+    }
+
+    #[test]
+    fn a_reply_lists_the_pages_it_used() {
+        let reply = json!({"choices": [{"message": {
+            "content": "It opens at nine.",
+            "annotations": [
+                citation("https://example.com/hours", Some(" Opening hours ")),
+                citation("javascript:alert(1)", Some("Bad")),
+                citation("https://example.com/hours", Some("Again")),
+                citation("http://news.example.org/a", None),
+                {"type": "file", "file": {}},
+            ],
+        }}]});
+        let found = sources(&reply["choices"][0]["message"]["annotations"]);
+        assert_eq!(
+            found,
+            [
+                Source {
+                    title: "Opening hours".into(),
+                    url: "https://example.com/hours".into()
+                },
+                Source {
+                    title: "news.example.org".into(),
+                    url: "http://news.example.org/a".into()
+                },
+            ]
+        );
+        let plain = json!({"choices": [{"message": {"content": "Four."}}]});
+        assert!(sources(&plain["choices"][0]["message"]["annotations"]).is_empty());
+    }
+
+    #[test]
+    fn a_streamed_reply_lists_the_pages_it_used() {
+        let mut reply = StreamedReply::default();
+        let chunk = |annotations: Vec<Value>| {
+            json!({"choices": [{"delta": {"content": "", "annotations": annotations}}]}).to_string()
+        };
+        let first = chunk(vec![
+            citation("https://a.example/1", Some("One")),
+            citation("https://a.example/2", Some("Two")),
+        ]);
+        let second = chunk(vec![
+            citation("https://a.example/1", Some("One again")),
+            citation("mailto:someone@a.example", Some("Mail")),
+            citation("https://b.example/3", Some("")),
+        ]);
+        assert!(!reply.take(&first).unwrap());
+        assert!(!reply.take(&second).unwrap());
+        assert!(
+            reply
+                .take(r#"{"choices":[{"delta":{"content":"Answer."}}]}"#)
+                .unwrap()
+        );
+        let titles: Vec<_> = reply.sources.iter().map(|s| s.title.as_str()).collect();
+        assert_eq!(titles, ["One", "Two", "b.example"]);
+        assert_eq!(reply.text, "Answer.");
+
+        let mut plain = StreamedReply::default();
+        plain
+            .take(r#"{"choices":[{"delta":{"content":"Hi"}}]}"#)
+            .unwrap();
+        assert!(plain.sources.is_empty());
     }
 
     #[test]

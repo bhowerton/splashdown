@@ -386,6 +386,13 @@ impl Controller {
             earlier: Vec::new(),
             cite_numbers: false,
             spoken: speak,
+            // A question may search the web; a reading is about the text.
+            web: !speak
+                && self
+                    .ui
+                    .settings()
+                    .as_ref()
+                    .is_some_and(|s| crate::ask::web_allowed(s, model.as_ref())),
         };
         tracing::info!("asking, with {} matching note(s)", context.notes.len());
         crate::did::note(crate::did::ASKED, &question);
@@ -400,6 +407,7 @@ impl Controller {
                     .as_ref()
                     .map(|f| (f.app.pid, f.app.name.clone())),
                 speak,
+                may_search: !speak,
             },
         );
         // Reading shows its own pill.

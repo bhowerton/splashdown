@@ -119,6 +119,7 @@ impl TextModel for AnthropicModel {
         let json = self.endpoint.send_json(request).await?;
         Ok(Completion {
             text: reply_text(&json)?,
+            sources: Vec::new(),
             usage: crate::pricing::text_usage(self.endpoint.flavor(), false, &self.model, &json),
         })
     }
@@ -137,6 +138,7 @@ impl TextModel for AnthropicModel {
                 Streamed::Whole(json) => {
                     return Ok(Completion {
                         text: reply_text(&json)?,
+                        sources: Vec::new(),
                         usage: crate::pricing::text_usage(
                             self.endpoint.flavor(),
                             false,
@@ -172,6 +174,7 @@ impl TextModel for AnthropicModel {
                     let usage = json!({ "usage": reply.usage });
                     return Ok(Completion {
                         text: reply.text,
+                        sources: Vec::new(),
                         usage: crate::pricing::text_usage(
                             self.endpoint.flavor(),
                             false,
@@ -264,6 +267,7 @@ mod tests {
             user: "usr".into(),
             temperature: 0.2,
             max_tokens: 300,
+            web_search: false,
             json_schema: None,
         });
         assert_eq!(b["system"][0]["cache_control"]["type"], "ephemeral");
@@ -280,6 +284,7 @@ mod tests {
                 user: "usr".into(),
                 temperature: 0.2,
                 max_tokens: 300,
+                web_search: false,
                 json_schema: None,
             })
         };

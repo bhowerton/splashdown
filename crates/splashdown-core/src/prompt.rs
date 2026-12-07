@@ -561,6 +561,7 @@ mod tests {
             user: p.user.clone(),
             temperature: 0.0,
             max_tokens: 100,
+            web_search: false,
             json_schema: None,
         };
         let plain = build(

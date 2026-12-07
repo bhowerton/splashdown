@@ -137,7 +137,7 @@ pub fn sheet(settings: &Settings) -> Sheet {
         Section {
             title: "Ask a question".into(),
             how: format!(
-                "Hold {dictation}, press {}, and ask. The answer shows in a panel; it can use your notes.",
+                "Hold {dictation}, press {}, and ask. The answer shows in a panel; it can use your notes, and the web if you turn that on in Settings → AI Models.",
                 key(h.ask_key())
             ),
             items: vec![say(

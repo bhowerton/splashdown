@@ -100,6 +100,7 @@ pub fn profile_request(kind: Kind, current: &str, edits: &[Edit]) -> TextRequest
         user,
         temperature: 0.2,
         max_tokens: 300,
+        web_search: false,
         json_schema: None,
     }
 }

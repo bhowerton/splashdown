@@ -28,6 +28,9 @@ pub struct AskContext {
     /// The answer is read aloud ("read me a summary of this"), so it's
     /// written to be heard.
     pub spoken: bool,
+    /// The model may search the web when the question needs it (the user
+    /// allowed it, and the model can).
+    pub web: bool,
 }
 
 /// Part of a note that matches the question.
@@ -119,6 +122,7 @@ pub fn request(question: &str, ctx: &AskContext) -> TextRequest {
         temperature: 0.3,
         max_tokens: 800,
         json_schema: None,
+        web_search: ctx.web,
     }
 }
 
@@ -146,6 +150,19 @@ mod tests {
                 .system
                 .contains("read aloud")
         );
+    }
+
+    #[test]
+    fn the_web_is_searched_only_when_allowed() {
+        let ctx = AskContext {
+            selection: Some("Text.".into()),
+            ..AskContext::default()
+        };
+        assert!(!request("who won?", &ctx).web_search);
+        let web = request("who won?", &AskContext { web: true, ..ctx });
+        assert!(web.web_search);
+        // The model that can search adds what it's told about it.
+        assert!(!web.system.contains("search the web"));
     }
 
     #[test]

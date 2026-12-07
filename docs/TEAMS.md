@@ -67,10 +67,11 @@ An organization can set some of Splashdown's settings on the computers it manage
 |---|---|---|
 | `LocalOnly` | true | Speech is recognized on the computer and the AI only runs on the computer or a local server. Nothing said is sent to a cloud provider, even if a key is saved. |
 | `KeepHistory` | false | No history of dictations is kept, and no recordings with it. |
+| `AskWebSearch` | false | Ask never searches the web, and the switch that lets it is off. |
 | `SharedVocabulary` | a file's path | Everyone uses this vocabulary file (above). |
 | `Updates` | `off`, `notify` or `install` | `off`: Splashdown never looks for updates (you deploy them yourself). `notify`: it tells people when there's one. `install`: it installs them by itself when idle. |
 
-Each of these only narrows what the app does. `LocalOnly` set to false, or `KeepHistory` set to true, is ignored: the setting is then each person's own choice.
+Each of these only narrows what the app does. `LocalOnly` set to false, `KeepHistory` set to true, or `AskWebSearch` set to true, is ignored: the setting is then each person's own choice.
 
 Managed settings take effect the next time Splashdown starts.
 
@@ -86,6 +87,8 @@ Deploy a configuration profile with custom settings for the preference domain `a
   <key>LocalOnly</key>
   <true/>
   <key>KeepHistory</key>
+  <false/>
+  <key>AskWebSearch</key>
   <false/>
   <key>SharedVocabulary</key>
   <string>/Volumes/Team/Splashdown words.txt</string>
@@ -104,6 +107,7 @@ Set values under `Software\Policies\Splashdown`, in `HKEY_LOCAL_MACHINE` for the
 ```bat
 reg add "HKLM\Software\Policies\Splashdown" /v LocalOnly /t REG_DWORD /d 1 /f
 reg add "HKLM\Software\Policies\Splashdown" /v KeepHistory /t REG_DWORD /d 0 /f
+reg add "HKLM\Software\Policies\Splashdown" /v AskWebSearch /t REG_DWORD /d 0 /f
 reg add "HKLM\Software\Policies\Splashdown" /v Updates /t REG_SZ /d notify /f
 ```
 

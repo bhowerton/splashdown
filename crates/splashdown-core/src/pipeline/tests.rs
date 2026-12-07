@@ -34,6 +34,7 @@ impl TextModel for FakeLlm {
         self.0
             .map(|text| Completion {
                 text: text.to_string(),
+                sources: Vec::new(),
                 usage: Usage::priced(0.0002),
             })
             .map_err(|_| ProviderError::Network("down".into()))
@@ -331,6 +332,7 @@ impl TextModel for StreamingLlm {
     async fn complete(&self, _: &TextRequest) -> ProviderResult<Completion> {
         Ok(Completion {
             text: self.0.to_string(),
+            sources: Vec::new(),
             usage: Usage::FREE,
         })
     }
@@ -492,6 +494,7 @@ impl TextModel for CheckingLlm {
         };
         Ok(Completion {
             text: text.to_string(),
+            sources: Vec::new(),
             usage: Usage::priced(0.0002),
         })
     }

@@ -8,14 +8,16 @@
 //! |---|---|---|
 //! | `LocalOnly` | true | Only models on this computer; nothing said is sent to a cloud provider |
 //! | `KeepHistory` | false | No history of dictations, and no recordings kept with it |
+//! | `AskWebSearch` | false | Ask never searches the web |
 //! | `SharedVocabulary` | text | The team's vocabulary file (`crate::shared`) |
 //! | `Updates` | `off`, `notify` or `install` | Whether updates are looked for, and installed unasked |
 //!
 //! A managed setting replaces the user's own choice whenever settings are
 //! read or saved, and Settings shows it as set by the organization. It
 //! only ever narrows what the app does (`LocalOnly` can't be used to
-//! force the cloud, nor `KeepHistory` to force a history). This is the
-//! app honouring its organization's choices, not a lock against someone
+//! force the cloud, nor `KeepHistory` to force a history, nor
+//! `AskWebSearch` to turn web search on). This is the
+//! app honoring its organization's choices, not a lock against someone
 //! who can replace the app.
 
 use serde::Serialize;
@@ -46,6 +48,8 @@ pub enum Updates {
 pub struct Managed {
     pub local_only: bool,
     pub no_history: bool,
+    /// Ask may not search the web.
+    pub no_ask_web: bool,
     pub shared_vocabulary: Option<String>,
     pub updates: Option<Updates>,
 }
@@ -62,6 +66,7 @@ impl Managed {
         Self {
             local_only: get("LocalOnly") == Some(Value::Bool(true)),
             no_history: get("KeepHistory") == Some(Value::Bool(false)),
+            no_ask_web: get("AskWebSearch") == Some(Value::Bool(false)),
             shared_vocabulary: text("SharedVocabulary"),
             updates: text("Updates").and_then(|u| match u.to_ascii_lowercase().as_str() {
                 "off" => Some(Updates::Off),
@@ -90,6 +95,9 @@ impl Managed {
         if self.no_history {
             general.keep_history = None;
             general.keep_audio = None;
+        }
+        if self.no_ask_web {
+            settings.ai.ask_web_search = false;
         }
         if let Some(file) = &self.shared_vocabulary {
             general.shared_vocabulary = Some(file.clone());
@@ -277,6 +285,7 @@ mod tests {
         let m = managed(&[
             ("LocalOnly", Value::Bool(true)),
             ("KeepHistory", Value::Bool(false)),
+            ("AskWebSearch", Value::Bool(false)),
             ("SharedVocabulary", text(" /Volumes/Team/words.txt ")),
             ("Updates", text("Off")),
         ]);
@@ -286,7 +295,9 @@ mod tests {
         settings.general.keep_audio = Some(true);
         settings.general.install_updates = Some(true);
         settings.general.shared_vocabulary = Some("~/mine.txt".into());
+        settings.ai.ask_web_search = true;
         m.apply(&mut settings);
+        assert!(!settings.ai.ask_web_search);
         let g = &settings.general;
         assert!(g.local_only);
         assert!(!g.keep_history() && !g.keep_audio());
@@ -303,6 +314,7 @@ mod tests {
         let m = managed(&[
             ("LocalOnly", Value::Bool(false)),
             ("KeepHistory", Value::Bool(true)),
+            ("AskWebSearch", Value::Bool(true)),
             ("Updates", text("sometimes")),
             ("SharedVocabulary", Value::Bool(true)),
         ]);
@@ -312,6 +324,7 @@ mod tests {
         m.apply(&mut settings);
         assert!(settings.general.local_only);
         assert!(!settings.general.keep_history());
+        assert!(!settings.ai.ask_web_search);
     }
 
     #[test]
@@ -356,7 +369,10 @@ mod tests {
         .unwrap();
         std::fs::write(
             dir.join("priya/app.splashdown.plist"),
-            list("<key>LocalOnly</key><false/><key>KeepHistory</key><integer>0</integer>"),
+            list(
+                "<key>LocalOnly</key><false/><key>KeepHistory</key><integer>0</integer>\
+                 <key>AskWebSearch</key><false/>",
+            ),
         )
         .unwrap();
         let files = plists::files(&dir, Some("priya"));
@@ -366,6 +382,7 @@ mod tests {
             Managed {
                 local_only: true,
                 no_history: true,
+                no_ask_web: true,
                 shared_vocabulary: None,
                 updates: Some(Updates::Off),
             }

@@ -138,6 +138,7 @@ impl TextModel for LocalLlm {
         match reply {
             LocalLlmReply::Ok { text } => Ok(Completion {
                 text,
+                sources: Vec::new(),
                 usage: Usage::FREE,
             }),
             LocalLlmReply::TooLong => Err(ProviderError::TooLong),
