@@ -29,11 +29,17 @@ pub enum SpeechModel {
     WhisperSmallEn,
     /// OpenAI Whisper large-v3-turbo, 4-bit: about 100 languages.
     WhisperTurbo,
+    /// Cohere Transcribe 2 Nano (450M), 8-bit: 14 languages, transcribed
+    /// when you stop.
+    CohereNano,
+    /// Cohere Transcribe 2 (2B), 4-bit: the same 14 languages, the most
+    /// accurate here, and the largest.
+    Cohere,
 }
 
 impl SpeechModel {
     /// In order of preference, so the default comes first.
-    pub const ALL: [SpeechModel; 7] = [
+    pub const ALL: [SpeechModel; 9] = [
         SpeechModel::Nemotron,
         SpeechModel::NemotronEn,
         SpeechModel::ParakeetV2,
@@ -41,6 +47,8 @@ impl SpeechModel {
         SpeechModel::WhisperBaseEn,
         SpeechModel::WhisperSmallEn,
         SpeechModel::WhisperTurbo,
+        SpeechModel::CohereNano,
+        SpeechModel::Cohere,
     ];
 
     pub fn id(self) -> &'static str {
@@ -52,6 +60,8 @@ impl SpeechModel {
             SpeechModel::WhisperBaseEn => "base.en",
             SpeechModel::WhisperSmallEn => "small.en",
             SpeechModel::WhisperTurbo => "large-v3-turbo",
+            SpeechModel::CohereNano => "cohere-2-nano",
+            SpeechModel::Cohere => "cohere-2",
         }
     }
 
@@ -84,6 +94,13 @@ impl SpeechModel {
                 "whisper-large-v3-turbo",
                 "whisper-large-v3-turbo-Q5_K_M.gguf",
             ),
+            // The 8-bit Nano is quicker on a CPU than its 4-bit file; the
+            // 4-bit 2B scores the same as its 8-bit one at 60% of the size.
+            SpeechModel::CohereNano => (
+                "cohere-transcribe-2.0-nano",
+                "cohere-transcribe-2.0-nano-Q8_0.gguf",
+            ),
+            SpeechModel::Cohere => ("cohere-transcribe-2.0", "cohere-transcribe-2.0-Q4_K_M.gguf"),
         }
     }
 
@@ -105,6 +122,8 @@ impl SpeechModel {
             SpeechModel::WhisperBaseEn => 84,
             SpeechModel::WhisperSmallEn => 269,
             SpeechModel::WhisperTurbo => 619,
+            SpeechModel::CohereNano => 528,
+            SpeechModel::Cohere => 1405,
         }
     }
 
@@ -145,6 +164,8 @@ impl SpeechModel {
             SpeechModel::WhisperBaseEn => "Whisper base · English · smallest",
             SpeechModel::WhisperSmallEn => "Whisper small · English",
             SpeechModel::WhisperTurbo => "Whisper large-v3-turbo · about 100 languages",
+            SpeechModel::CohereNano => "Cohere Transcribe 2 Nano · 14 languages",
+            SpeechModel::Cohere => "Cohere Transcribe 2 · 14 languages · larger",
         }
     }
 
@@ -157,6 +178,7 @@ impl SpeechModel {
             SpeechModel::WhisperBaseEn
             | SpeechModel::WhisperSmallEn
             | SpeechModel::WhisperTurbo => "MIT (OpenAI)",
+            SpeechModel::CohereNano | SpeechModel::Cohere => "Apache-2.0 (Cohere)",
         }
     }
 

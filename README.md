@@ -99,7 +99,7 @@ Splashdown is local-first: a fresh install uses speech and AI models that run on
 
 ### On your computer, or in the cloud if you choose
 
-- **On your computer, the default:** local speech-to-text (Nemotron, which writes as you speak, or Parakeet and Whisper) plus Splashdown's built-in local model, a free download with nothing else to install. On Apple Silicon with macOS 26, Apple's on-device speech and language models work too. Ollama and LM Studio also work.
+- **On your computer, the default:** local speech-to-text (Nemotron, which writes as you speak, or Parakeet, Whisper and Cohere Transcribe) plus Splashdown's built-in local model, a free download with nothing else to install. On Apple Silicon with macOS 26, Apple's on-device speech and language models work too. Ollama and LM Studio also work.
 - **Your own key, if you want one:** OpenRouter, OpenAI, Anthropic, Groq or Google Gemini, with a monthly spending limit. Paste it into Settings → AI Models and Splashdown tells which one it is, checks that it works (and that the account has credit), and says what it now does. You pay that provider directly; typical use costs cents a month. Any OpenAI-compatible server works too, for speech to text and for the AI: Ollama or LM Studio on your computer, a Whisper server, or another cloud service.
 - **Quick even on an older PC.** The built-in model uses the processor's fast instructions on Windows and Intel Macs, and the graphics chip on Windows (Vulkan) where there is one. Setup times it on your computer, and if it's slow, says so and suggests a cloud key.
 - **A stand-in when the cloud fails.** If your provider is offline or out of credit, the dictation is retried on your computer, and the result says so.
@@ -290,6 +290,7 @@ Every default was chosen by measurement. The cleanup prompt is tested on cases c
 - NVIDIA Streaming Sortformer (tells speakers apart in meetings): NVIDIA Open Model License.
 - NVIDIA TitaNet-small (recognizes people you've named in meetings), as exported by sherpa-onnx: NeMo Toolkit license, Apache-2.0.
 - OpenAI Whisper: MIT.
+- Cohere Transcribe 2 and 2 Nano: Apache-2.0.
 - Qwen3 and Qwen3 Embedding (finds notes by meaning): Apache-2.0.
 - Gradium Phonon 31M and its voices (reads text aloud): Apache-2.0.
 
