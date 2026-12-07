@@ -63,11 +63,18 @@ jobs:
           # it up to date.
           shared-key: ${{ matrix.cache }}
           save-if: false
+      - name: Note the CMake version
+        if: runner.os == 'Windows'
+        # Part of the Windows cache's name, as in release-cache.yml, which
+        # says why.
+        id: cmake
+        shell: bash
+        run: echo "version=$(cmake --version | sed -nE '1s/.* ([0-9]+\.[0-9]+).*/\1/p')" >> "$GITHUB_OUTPUT"
       - name: Read the Windows release cache
         if: runner.os == 'Windows'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: ${{ matrix.cache }}
+          shared-key: ${{ matrix.cache }}-cmake-${{ steps.cmake.outputs.version }}
           # The fast local-model helper builds outside target\ (a short
           # path; see scripts/package-win.ps1). Passed as release.yml does,
           # so the settings match what saved the cache.

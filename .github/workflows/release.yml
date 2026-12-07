@@ -152,12 +152,18 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: stable
+      - name: Note the CMake version
+        # Part of the Windows cache's name, as in release-cache.yml, which
+        # says why.
+        id: cmake
+        shell: bash
+        run: echo "version=$(cmake --version | sed -nE '1s/.* ([0-9]+\.[0-9]+).*/\1/p')" >> "$GITHUB_OUTPUT"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # Saved on main by release-cache.yml, which builds the same way
           # (a tag can only use caches from main). It also holds the Tauri
           # CLI and the signing tool, installed there.
-          shared-key: windows-release
+          shared-key: windows-release-cmake-${{ steps.cmake.outputs.version }}
           # The fast local-model helper builds outside target\ (a short
           # path; see scripts/package-win.ps1).
           cache-directories: ${{ runner.temp }}\llm

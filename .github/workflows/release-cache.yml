@@ -100,9 +100,19 @@ jobs:
         with:
           toolchain: stable
           components: clippy
+      - name: Note the CMake version
+        # The cache holds CMake build folders (the local model's library),
+        # and each records where CMake's own files are: a folder named for
+        # its version (share\cmake-4.5). When the runner's CMake moves on,
+        # that folder is gone and a restored build fails, so each CMake
+        # version gets a cache of its own. The same step is in checks.yml
+        # and release.yml, which read this cache.
+        id: cmake
+        shell: bash
+        run: echo "version=$(cmake --version | sed -nE '1s/.* ([0-9]+\.[0-9]+).*/\1/p')" >> "$GITHUB_OUTPUT"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: windows-release
+          shared-key: windows-release-cmake-${{ steps.cmake.outputs.version }}
           # The fast local-model helper builds outside target\ (a short
           # path; see scripts/package-win.ps1).
           cache-directories: ${{ runner.temp }}\llm
