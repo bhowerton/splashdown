@@ -34,6 +34,8 @@
 
 <p align="center">
   <img src="docs/assets/demo.svg" width="800" alt="Animation: holding Option and saying 'um, so can we meet Tuesday… actually Thursday at 3' types 'Can we meet Thursday at 3?' into an email; then tapping Shift and saying 'make it more formal' rewrites it to 'Would Thursday at 3 p.m. work for you?'">
+  <br>
+  <a href="https://youtu.be/rW0RhD7pt7c">▶ Watch the 1-minute demo</a>
 </p>
 
 ## Why Splashdown
