@@ -365,5 +365,9 @@ Licensed under either of [Apache License 2.0](LICENSE-APACHE) or [MIT](LICENSE-M
 Releases are signed and published by Point Dynamics, LLC, which is why macOS and Windows name it as the developer.
 
 <p align="center">
+  <a href="https://www.opensourcealternatives.to"><img src="https://www.opensourcealternatives.to/badge-osa.svg" alt="As seen on Open Source Alternatives"></a>
+</p>
+
+<p align="center">
   <sub>Made by <a href="https://github.com/bhowerton">@bhowerton</a></sub>
 </p>

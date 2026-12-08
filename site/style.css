@@ -163,6 +163,8 @@ footer nav { display: flex; gap: 20px; justify-content: center; flex-wrap: wrap;
 footer nav a { color: var(--ink); }
 footer p { margin: 4px 0; }
 footer .nocookies { opacity: 0.7; }
+footer .badges { margin-top: 12px; }
+footer .badges img { display: inline-block; vertical-align: middle; }
 
 /* The links fit on one line, a little closer on a narrower window; when
    they no longer fit, only GitHub stays. */
