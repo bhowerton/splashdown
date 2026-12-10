@@ -909,6 +909,9 @@ mod tests {
         c.r = Recognizer::new(DICT, RightShift, Timing::default())
             .with_hands_free(Letter('h'), false);
         assert_eq!(c.at(0).down(DICT), Some(Action::Start));
+        // Past the chord-guard window so Right Ctrl+H on Windows isn't taken
+        // for a quick shortcut chord.
+        c.at(400);
         // H while holding: hands-free, and swallowed (down, repeat, up).
         assert_eq!(
             c.r.on_event(KeyEvent::down(Letter('h')), c.now),
@@ -1377,6 +1380,9 @@ mod tests {
     fn digits_while_holding_select_presets() {
         let mut c = Clock::new();
         c.at(0).down(DICT);
+        // Past the chord-guard window so Right Ctrl+2 on Windows isn't taken
+        // for a quick browser-tab shortcut.
+        c.at(400);
         let (swallow, action) = c.r.on_event(KeyEvent::down(Digit(2)), c.now);
         assert!(swallow);
         assert_eq!(action, Some(Action::SelectPreset(2)));
