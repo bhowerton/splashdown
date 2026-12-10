@@ -6,6 +6,7 @@ mod capture;
 pub mod denoise;
 pub mod devices;
 pub mod file;
+pub mod flac;
 pub mod gain;
 pub mod live;
 pub mod playback;

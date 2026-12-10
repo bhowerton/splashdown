@@ -581,6 +581,10 @@ impl Controller {
     fn new(ui: Ui, engine: Result<Engine, String>, keys: Keys, history: Arc<History>) -> Self {
         let (tx, rx) = mpsc::channel();
         let preview = preview_worker(&engine, &tx);
+        let audio = AudioWorker::spawn();
+        if let Ok(e) = &engine {
+            audio.set_warm(e.warm_mic, e.microphones.clone());
+        }
         Self {
             recognizer: Arc::new(Mutex::new(
                 Recognizer::new(keys.dictation, keys.instruction, Timing::default())
@@ -594,7 +598,7 @@ impl Controller {
             ui,
             engine,
             keys,
-            audio: AudioWorker::spawn(),
+            audio,
             tx,
             rx,
             listener: None,
@@ -869,6 +873,10 @@ impl Controller {
         self.preview = preview_worker(&engine, &self.tx);
         self.engine = engine;
         self.keys = keys;
+        match &self.engine {
+            Ok(e) => self.audio.set_warm(e.warm_mic, e.microphones.clone()),
+            Err(_) => self.audio.set_warm(false, Vec::new()),
+        }
         // Dictated under the old settings, which may not have allowed it to
         // go where the new ones send it.
         self.recent.clear();

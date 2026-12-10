@@ -74,7 +74,7 @@ Each provider handles what it receives under its own privacy policy. Local-only 
 
 ## Permissions
 
-- **Mac:** Microphone (to hear you) and Accessibility (to read the focused field, see selected text and type). Splashdown only reads a field while you're dictating into it, and never reads password fields.
+- **Mac:** Microphone (to hear you; only open while dictating unless you opt into "Keep microphone ready" in Settings → General) and Accessibility (to read the focused field, see selected text and type). Splashdown only reads a field while you're dictating into it, and never reads password fields.
 - **Windows:** no permission prompts. Splashdown can't type into apps running as administrator; it copies the text instead.
 
 ## Deleting everything

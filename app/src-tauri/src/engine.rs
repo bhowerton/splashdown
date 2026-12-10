@@ -80,6 +80,8 @@ pub struct Engine {
     pub sound_volume: f32,
     /// Preferred microphones in order (none: automatic).
     pub microphones: Vec<String>,
+    /// Keep the microphone stream warm in standby for instant start.
+    pub warm_mic: bool,
     /// Voice actions: whether they're on, and which.
     pub actions: splashdown_config::ActionSettings,
 }
@@ -412,6 +414,7 @@ pub fn build(settings: &Settings) -> Result<Engine, String> {
         overlay_near_cursor: settings.general.overlay_near_cursor(),
         whisper_mode: settings.general.whisper_mode(),
         noise_reduction: settings.general.noise_reduction(),
+        warm_mic: settings.general.warm_mic(),
         keep_insights: settings.general.keep_insights(),
         replacements: crate::replacements::Replacements::new(
             &shared.replacements_with(&settings.replacements),

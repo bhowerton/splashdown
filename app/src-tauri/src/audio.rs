@@ -1,5 +1,9 @@
 //! Owns the microphone on a dedicated thread (cpal streams can't move
 //! between threads) and serves start/take/stop requests.
+//!
+//! When warm-mic standby is enabled, keeps the chosen input stream open with a
+//! rolling pre-roll so pressing the hotkey begins capturing in under a
+//! millisecond without clipping the first syllable.
 
 use std::sync::mpsc::{self, Sender};
 use std::time::Duration;
@@ -11,6 +15,8 @@ use splashdown_core::AudioClip;
 const RELEASE_TAIL: Duration = Duration::from_millis(200);
 
 enum Command {
+    /// Enable or disable warm-mic standby for the preferred devices.
+    SetWarm(bool, Vec<String>),
     /// Start recording from the preferred device (or the automatic choice).
     /// The reply names the microphone that was opened.
     Start(Vec<String>, Sender<Result<(Level, Option<String>), String>>),
@@ -27,6 +33,14 @@ pub struct AudioWorker {
     tx: Sender<Command>,
 }
 
+struct WarmStream {
+    recorder: Recorder,
+    /// Preferred device list this warm stream was opened for.
+    preferred: Vec<String>,
+    /// Resolved human-readable device name.
+    name: Option<String>,
+}
+
 impl AudioWorker {
     pub fn spawn() -> Self {
         let (tx, rx) = mpsc::channel::<Command>();
@@ -34,11 +48,78 @@ impl AudioWorker {
             .name("splashdown-audio".into())
             .spawn(move || {
                 let mut recorder: Option<Recorder> = None;
+                let mut active_from_warm = false;
+                let mut active_preferred: Vec<String> = Vec::new();
+                let mut active_name: Option<String> = None;
+                let mut warm: Option<WarmStream> = None;
+                let mut warm_enabled = false;
+                let mut warm_preferred: Vec<String> = Vec::new();
+
+                let open_warm = |preferred: &[String]| -> Option<WarmStream> {
+                    let inputs = splashdown_audio::devices::inputs();
+                    let device = splashdown_audio::devices::choose(preferred, &inputs);
+                    let name = splashdown_audio::devices::resolve(preferred, &inputs);
+                    match Recorder::start_warm(device.as_deref()) {
+                        Ok(rec) => {
+                            tracing::debug!(
+                                "warm mic {} ready",
+                                device.as_deref().unwrap_or("(system default)")
+                            );
+                            Some(WarmStream {
+                                recorder: rec,
+                                preferred: preferred.to_vec(),
+                                name,
+                            })
+                        }
+                        Err(e) => {
+                            tracing::warn!("couldn't keep warm mic open: {e}");
+                            None
+                        }
+                    }
+                };
+
                 for cmd in rx {
                     match cmd {
+                        Command::SetWarm(enabled, preferred) => {
+                            warm_enabled = enabled;
+                            warm_preferred = preferred;
+                            if !enabled {
+                                drop(warm.take());
+                            } else if recorder.is_none() {
+                                let matches = warm.as_ref().is_some_and(|w| {
+                                    w.preferred == warm_preferred && !w.recorder.level().lost()
+                                });
+                                if !matches {
+                                    drop(warm.take());
+                                    warm = open_warm(&warm_preferred);
+                                }
+                            }
+                        }
                         Command::Start(preferred, reply) => {
                             // A new session replaces any unfinished one.
                             drop(recorder.take());
+                            active_from_warm = false;
+
+                            // Reuse the warm standby stream if healthy and matching.
+                            if let Some(w) = warm.take() {
+                                if w.preferred == preferred && !w.recorder.level().lost() {
+                                    let started = std::time::Instant::now();
+                                    w.recorder.begin_capture();
+                                    tracing::debug!(
+                                        "warm mic {} started in {} us",
+                                        w.name.as_deref().unwrap_or("(system default)"),
+                                        started.elapsed().as_micros()
+                                    );
+                                    let _ = reply.send(Ok((w.recorder.level(), w.name.clone())));
+                                    active_from_warm = true;
+                                    active_preferred = w.preferred;
+                                    active_name = w.name;
+                                    recorder = Some(w.recorder);
+                                    continue;
+                                }
+                                drop(w);
+                            }
+
                             let inputs = splashdown_audio::devices::inputs();
                             let device = splashdown_audio::devices::choose(&preferred, &inputs);
                             let name = splashdown_audio::devices::resolve(&preferred, &inputs);
@@ -53,10 +134,15 @@ impl AudioWorker {
                             let _ = reply.send(
                                 result
                                     .as_ref()
-                                    .map(|r| (r.level(), name))
+                                    .map(|r| (r.level(), name.clone()))
                                     .map_err(Clone::clone),
                             );
-                            recorder = result.ok();
+                            if let Ok(rec) = result {
+                                active_from_warm = warm_enabled;
+                                active_preferred = preferred;
+                                active_name = name;
+                                recorder = Some(rec);
+                            }
                         }
                         Command::Take(reply) => {
                             let clip = recorder
@@ -80,10 +166,31 @@ impl AudioWorker {
                             let _ = reply.send(clip);
                         }
                         Command::Stop(reply) => {
-                            let clip = recorder
-                                .take()
-                                .map(Recorder::stop)
-                                .unwrap_or_else(empty_clip);
+                            let clip = match recorder.take() {
+                                Some(rec)
+                                    if warm_enabled
+                                        && active_from_warm
+                                        && !rec.level().lost()
+                                        && active_preferred == warm_preferred =>
+                                {
+                                    let clip = rec.end_capture();
+                                    warm = Some(WarmStream {
+                                        recorder: rec,
+                                        preferred: active_preferred.clone(),
+                                        name: active_name.clone(),
+                                    });
+                                    clip
+                                }
+                                Some(rec) => {
+                                    let clip = rec.stop();
+                                    if warm_enabled {
+                                        warm = open_warm(&warm_preferred);
+                                    }
+                                    clip
+                                }
+                                None => empty_clip(),
+                            };
+                            active_from_warm = false;
                             let _ = reply.send(clip);
                         }
                     }
@@ -91,6 +198,10 @@ impl AudioWorker {
             })
             .expect("spawn audio thread");
         Self { tx }
+    }
+
+    pub fn set_warm(&self, enabled: bool, preferred: Vec<String>) {
+        let _ = self.tx.send(Command::SetWarm(enabled, preferred));
     }
 
     pub fn start(&self, preferred: Vec<String>) -> Result<(Level, Option<String>), String> {

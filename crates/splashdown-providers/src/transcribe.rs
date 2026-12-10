@@ -11,20 +11,48 @@ use splashdown_core::{
 
 use crate::endpoint::{Endpoint, chat_content};
 
-/// Encodes the clip as 16 kHz mono WAV, the smallest format every provider takes.
-fn wav_16k(clip: &AudioClip) -> Vec<u8> {
+/// Resamples `clip` to 16 kHz mono when needed.
+fn clip_16k(clip: &AudioClip) -> std::borrow::Cow<'_, AudioClip> {
     if clip.sample_rate == splashdown_audio::TARGET_SAMPLE_RATE {
-        return splashdown_audio::wav::encode(clip);
+        return std::borrow::Cow::Borrowed(clip);
     }
     let samples = splashdown_audio::resample::resample(
         &clip.samples,
         clip.sample_rate,
         splashdown_audio::TARGET_SAMPLE_RATE,
     );
-    splashdown_audio::wav::encode(&AudioClip::new(
+    std::borrow::Cow::Owned(AudioClip::new(
         samples,
         splashdown_audio::TARGET_SAMPLE_RATE,
     ))
+}
+
+/// Encodes the clip as 16 kHz mono WAV, the smallest uncompressed format every provider takes.
+fn wav_16k(clip: &AudioClip) -> Vec<u8> {
+    splashdown_audio::wav::encode(&clip_16k(clip))
+}
+
+/// Encodes the clip for `/audio/transcriptions`: lossless 16 kHz mono FLAC for
+/// OpenAI and Groq (typically 45–60% smaller than WAV with identical samples),
+/// and 16 kHz WAV for OpenRouter and custom servers for widest compatibility.
+fn encode_upload(
+    flavor: crate::endpoint::Flavor,
+    clip: &AudioClip,
+) -> (Vec<u8>, &'static str, &'static str) {
+    use crate::endpoint::Flavor;
+    let clip = clip_16k(clip);
+    match flavor {
+        Flavor::OpenAi | Flavor::Groq => (
+            splashdown_audio::flac::encode(&clip),
+            "audio.flac",
+            "audio/flac",
+        ),
+        _ => (
+            splashdown_audio::wav::encode(&clip),
+            "audio.wav",
+            "audio/wav",
+        ),
+    }
 }
 
 /// `POST /audio/transcriptions` (OpenAI, Groq, and compatible servers).
@@ -49,20 +77,20 @@ impl SpeechToText for TranscriptionApi {
     }
 
     async fn transcribe(&self, clip: &AudioClip, hints: &SttHints) -> ProviderResult<Transcript> {
-        let wav = wav_16k(clip);
+        let (bytes, file_name, mime) = encode_upload(self.endpoint.flavor(), clip);
         let prompt = hints.prompt();
         let lang = hints.language.clone();
         // Validate mime once before retrying.
         reqwest::multipart::Part::bytes(Vec::new())
-            .mime_str("audio/wav")
+            .mime_str(mime)
             .map_err(|e| ProviderError::InvalidResponse(e.to_string()))?;
 
         let json = self
             .endpoint
             .send_json_retry(|| {
-                let file = reqwest::multipart::Part::bytes(wav.clone())
-                    .file_name("audio.wav")
-                    .mime_str("audio/wav")
+                let file = reqwest::multipart::Part::bytes(bytes.clone())
+                    .file_name(file_name)
+                    .mime_str(mime)
                     .expect("valid mime");
                 let mut form = reqwest::multipart::Form::new()
                     .part("file", file)
@@ -248,5 +276,20 @@ mod tests {
         let wav = wav_16k(&clip);
         // 44-byte header + 16k samples * 2 bytes.
         assert_eq!(wav.len(), 44 + 32_000);
+    }
+
+    #[test]
+    fn uses_flac_for_openai_and_groq_and_wav_elsewhere() {
+        use crate::endpoint::Flavor;
+        let clip = AudioClip::new(vec![0.0; 16_000], 16_000);
+        let (openai, name, mime) = encode_upload(Flavor::OpenAi, &clip);
+        assert_eq!((name, mime), ("audio.flac", "audio/flac"));
+        assert_eq!(&openai[0..4], b"fLaC");
+        let (groq, name, mime) = encode_upload(Flavor::Groq, &clip);
+        assert_eq!((name, mime), ("audio.flac", "audio/flac"));
+        assert_eq!(&groq[0..4], b"fLaC");
+        let (custom, name, mime) = encode_upload(Flavor::Custom, &clip);
+        assert_eq!((name, mime), ("audio.wav", "audio/wav"));
+        assert_eq!(&custom[0..4], b"RIFF");
     }
 }
