@@ -467,6 +467,8 @@ mod imp {
             {
                 return Err(io::Error::last_os_error());
             }
+            // SAFETY: `SECURITY_DESCRIPTOR` is a plain C struct initialized
+            // immediately below by `InitializeSecurityDescriptor`.
             let mut sd: SECURITY_DESCRIPTOR = unsafe { std::mem::zeroed() };
             const SECURITY_DESCRIPTOR_REVISION: u32 = 1;
             // SAFETY: `sd` is valid writable memory for a security descriptor.

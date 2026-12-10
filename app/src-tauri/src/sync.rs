@@ -132,7 +132,7 @@ fn friendly_device_name() -> String {
                 return trimmed.to_string();
             }
         }
-        return "Windows PC".into();
+        "Windows PC".into()
     }
     #[cfg(unix)]
     {
