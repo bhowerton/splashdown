@@ -76,12 +76,19 @@ fn main() {
         return;
     }
     // Before logging starts, so the old logs folder can still move.
-    let moved = Paths::resolve()
-        .map(|p| p.migrate_legacy())
+    let paths = Paths::resolve();
+    let moved = paths
+        .as_ref()
+        .map(Paths::migrate_legacy)
         .unwrap_or_default();
     init_logging();
     for to in moved {
-        tracing::info!("moved files from the app's former name to {}", to.display());
+        tracing::info!("moved existing app files to {}", to.display());
+    }
+    if let Some(paths) = paths
+        && std::fs::create_dir_all(&paths.models_dir).is_ok()
+    {
+        splashdown_platform::exclude_from_backup(&paths.models_dir);
     }
     let keys = splashdown_config::migrate_legacy_keys();
     if keys > 0 {

@@ -82,9 +82,9 @@ Each provider handles what it receives under its own privacy policy. Local-only 
 Uninstall the app, then remove these:
 
 **Mac**
-- `~/Library/Application Support/Splashdown` (settings, history, Insights)
+- `~/Library/Application Support/Splashdown` (settings, history, Insights, downloaded models — models are excluded from Time Machine backups)
 - Your notes folder (`~/Documents/Splashdown Notes` unless you chose another), if you want your notes gone too. Uninstalling never touches it.
-- `~/Library/Caches/Splashdown` (models) and `~/Library/Caches/app.splashdown`
+- `~/Library/Caches/app.splashdown` (and `~/Library/Caches/Splashdown` if left from an older version)
 - `~/Library/Logs/Splashdown`
 - `~/Library/WebKit/app.splashdown`
 - Keychain Access: items named "Splashdown"

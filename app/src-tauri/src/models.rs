@@ -91,6 +91,9 @@ pub async fn fetch_model(
     if already {
         return Ok(());
     }
+    if std::fs::create_dir_all(&dir).is_ok() {
+        splashdown_platform::exclude_from_backup(&dir);
+    }
     let started = {
         let mut list = downloads();
         let running = list.iter().any(|d| d.id == id);

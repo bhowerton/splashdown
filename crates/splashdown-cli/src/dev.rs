@@ -243,9 +243,12 @@ pub(crate) enum MeetingDev {
 fn runtime() -> Result<tokio::runtime::Runtime> {
     // A missing .env.local is fine; keys may come from the environment.
     let _ = dotenvy::from_filename(".env.local");
-    // Settings and models saved under the app's former name.
+    // Settings and models saved under the app's former name or older cache folder.
     if let Some(paths) = splashdown_config::Paths::resolve() {
         paths.migrate_legacy();
+        if std::fs::create_dir_all(&paths.models_dir).is_ok() {
+            splashdown_platform::exclude_from_backup(&paths.models_dir);
+        }
         // The commands from here on may work with audio.
         splashdown_providers::factory::use_speech_detector(&paths.models_dir);
     }

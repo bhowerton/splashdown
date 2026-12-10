@@ -54,10 +54,10 @@ impl Paths {
     fn for_app(app_dir: &str) -> Option<Self> {
         let base = directories::BaseDirs::new()?;
 
-        // macOS: ~/Library/Application Support, ~/Library/Caches, ~/Library/Logs
-        // Windows: %APPDATA%, %LOCALAPPDATA%, %LOCALAPPDATA%\Splashdown\logs
+        // macOS: ~/Library/Application Support, ~/Library/Application Support/.../models, ~/Library/Logs
+        // Windows: %APPDATA%, %LOCALAPPDATA%\Splashdown\models, %LOCALAPPDATA%\Splashdown\logs
         let config_dir = base.config_dir().join(app_dir);
-        let models_dir = base.cache_dir().join(app_dir).join("models");
+        let models_dir = base.data_local_dir().join(app_dir).join("models");
         let logs_dir = if cfg!(target_os = "macos") {
             base.home_dir().join("Library/Logs").join(app_dir)
         } else {
@@ -71,21 +71,33 @@ impl Paths {
         })
     }
 
-    /// Moves what the app kept under its former name ("just-say-it") to
-    /// today's folders: settings and history, downloaded models, logs. A
-    /// folder moves only while the new one doesn't exist, so this runs once.
-    /// Returns the folders that moved.
+    /// Moves files from earlier locations to today's folders:
+    /// - settings, logs, and models saved under the app's former name (`just-say-it`)
+    /// - macOS models previously kept under `~/Library/Caches/Splashdown/models`
+    ///   (which macOS can purge under storage pressure) into
+    ///   `~/Library/Application Support/Splashdown/models`.
+    ///
+    /// A folder moves only while the destination doesn't exist (or is empty), so
+    /// this runs once and never overwrites existing data. Returns the destination
+    /// folders that were populated.
     pub fn migrate_legacy(&self) -> Vec<PathBuf> {
-        let Some(old) = Self::for_app(LEGACY_APP_DIR) else {
+        let Some(base) = directories::BaseDirs::new() else {
             return Vec::new();
         };
-        let cache = |p: &Paths| p.models_dir.parent().map(PathBuf::from);
-        let mut moves = vec![
-            (old.config_dir.clone(), self.config_dir.clone()),
-            (old.logs_dir.clone(), self.logs_dir.clone()),
-        ];
-        if let (Some(from), Some(to)) = (cache(&old), cache(self)) {
-            moves.push((from, to));
+        let mut moves = Vec::new();
+        if let Some(old) = Self::for_app(LEGACY_APP_DIR) {
+            moves.push((old.config_dir, self.config_dir.clone()));
+            moves.push((old.logs_dir, self.logs_dir.clone()));
+        }
+        // Prefer Splashdown's previous cache location over the even older
+        // `just-say-it` cache location if both somehow exist.
+        let prev_cache_models = base.cache_dir().join(APP_DIR).join("models");
+        if prev_cache_models != self.models_dir {
+            moves.push((prev_cache_models, self.models_dir.clone()));
+        }
+        let legacy_cache_models = base.cache_dir().join(LEGACY_APP_DIR).join("models");
+        if legacy_cache_models != self.models_dir {
+            moves.push((legacy_cache_models, self.models_dir.clone()));
         }
         move_folders(&moves)
     }
@@ -121,18 +133,45 @@ impl Paths {
     }
 }
 
-/// Renames each `from` to `to` when `from` exists and `to` doesn't.
+/// True when `path` is an existing directory with no entries.
+fn is_empty_dir(path: &std::path::Path) -> bool {
+    path.is_dir()
+        && std::fs::read_dir(path)
+            .ok()
+            .and_then(|mut it| it.next())
+            .is_none()
+}
+
+/// Renames each `from` to `to` when `from` exists and `to` doesn't (or is an
+/// empty directory), then removes `from`'s parent if it became empty.
 fn move_folders(moves: &[(PathBuf, PathBuf)]) -> Vec<PathBuf> {
-    moves
-        .iter()
-        .filter(|(from, to)| from.is_dir() && !to.exists())
-        .filter(|(from, to)| {
-            to.parent()
-                .is_none_or(|p| std::fs::create_dir_all(p).is_ok())
-                && std::fs::rename(from, to).is_ok()
-        })
-        .map(|(_, to)| to.clone())
-        .collect()
+    let mut moved = Vec::new();
+    for (from, to) in moves {
+        if !from.is_dir() {
+            continue;
+        }
+        if to.exists() {
+            if !is_empty_dir(to) {
+                continue;
+            }
+            if std::fs::remove_dir(to).is_err() {
+                continue;
+            }
+        }
+        if to
+            .parent()
+            .is_none_or(|p| std::fs::create_dir_all(p).is_ok())
+            && std::fs::rename(from, to).is_ok()
+        {
+            if let Some(parent) = from.parent()
+                && Some(parent) != to.parent()
+            {
+                let _ = std::fs::remove_dir(parent);
+            }
+            moved.push(to.clone());
+        }
+    }
+    moved
 }
 
 #[cfg(test)]
@@ -151,10 +190,24 @@ mod tests {
         assert_eq!(moved, vec![new.clone()]);
         assert!(new.join("config.toml").exists() && !old.exists());
 
-        // An existing new folder is never overwritten.
+        // An existing non-empty new folder is never overwritten.
         std::fs::create_dir_all(&old).unwrap();
         assert!(move_folders(&[(old.clone(), new.clone())]).is_empty());
         assert!(old.exists());
+
+        // An empty destination directory is replaced, and the now-empty old
+        // parent folder is cleaned up.
+        let old_cache = root.join("Caches/Splashdown/models");
+        let new_models = root.join("AppSupport/Splashdown/models");
+        std::fs::create_dir_all(&old_cache).unwrap();
+        std::fs::write(old_cache.join("m.gguf"), "weights").unwrap();
+        std::fs::create_dir_all(&new_models).unwrap();
+        let moved = move_folders(&[(old_cache.clone(), new_models.clone())]);
+        assert_eq!(moved, vec![new_models.clone()]);
+        assert!(new_models.join("m.gguf").exists());
+        assert!(!old_cache.exists());
+        assert!(!root.join("Caches/Splashdown").exists());
+
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -167,6 +220,12 @@ mod tests {
                 "{dir:?} should contain {APP_DIR}"
             );
         }
+        #[cfg(target_os = "macos")]
+        assert!(
+            paths.models_dir.starts_with(&paths.config_dir),
+            "macOS models should live in Application Support, got {:?}",
+            paths.models_dir
+        );
         assert!(paths.config_file().ends_with("config.toml"));
     }
 }
