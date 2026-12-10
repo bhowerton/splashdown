@@ -43,6 +43,7 @@ mod notes;
 mod providers;
 mod replacements;
 mod resolve;
+mod sync;
 
 pub use actions::*;
 pub use general::*;
@@ -52,6 +53,7 @@ pub use notes::*;
 pub use providers::*;
 pub use replacements::*;
 pub use resolve::*;
+pub use sync::*;
 
 use std::path::Path;
 
@@ -87,6 +89,8 @@ pub struct Settings {
     pub actions: ActionSettings,
     /// Scripts, programs and web addresses run when something happens.
     pub hooks: Vec<Hook>,
+    /// Folder-backed cross-device sync (dictionary, snippets, presets, style).
+    pub sync: SyncSettings,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -226,24 +230,35 @@ impl Settings {
     /// disk part way leaves the old settings, never half of the new ones.
     pub fn save(&self, path: &Path) -> Result<(), String> {
         use std::io::Write;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+
         let text = toml::to_string_pretty(self).map_err(|e| e.to_string())?;
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
-        let beside = beside(path, "tmp");
+        let tag = format!(
+            "{}.{}.tmp",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        );
+        let beside = beside(path, &tag);
         let written = std::fs::File::create(&beside).and_then(|mut file| {
             file.write_all(text.as_bytes())?;
             file.sync_all()
         });
-        match written.and_then(|()| std::fs::rename(&beside, path)) {
-            Ok(()) => Ok(()),
-            Err(_) => {
-                let _ = std::fs::remove_file(&beside);
-                // Something holds the file for a moment (a virus scanner,
-                // on Windows): written in place instead.
-                std::fs::write(path, text).map_err(|e| e.to_string())
-            }
+        if let Err(e) = written {
+            let _ = std::fs::remove_file(&beside);
+            return Err(e.to_string());
         }
+        // Only fall back to writing in place if the temp file was written and
+        // synced completely and the rename failed (e.g., a virus scanner on
+        // Windows briefly holding the destination file).
+        if let Err(rename_err) = std::fs::rename(&beside, path) {
+            let _ = std::fs::remove_file(&beside);
+            std::fs::write(path, text).map_err(|e| format!("{rename_err}; {e}"))?;
+        }
+        Ok(())
     }
 
     /// Keeps a settings file that couldn't be read as `config.toml.bad`

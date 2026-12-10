@@ -50,3 +50,29 @@ pub(crate) fn os_version() -> Option<String> {
         v.majorVersion, v.minorVersion, v.patchVersion
     ))
 }
+
+/// Excludes `path` from Time Machine backups (`NSURLIsExcludedFromBackupKey`).
+pub(crate) fn exclude_from_backup(path: &std::path::Path) -> bool {
+    let Some(path_str) = path.to_str() else {
+        return false;
+    };
+    let url =
+        objc2_foundation::NSURL::fileURLWithPath(&objc2_foundation::NSString::from_str(path_str));
+    let value = objc2_foundation::NSNumber::numberWithBool(true);
+    // SAFETY: `NSURLIsExcludedFromBackupKey` is an Apple-documented boolean
+    // URL resource key expecting an `NSNumber` wrapping `BOOL`.
+    let result = unsafe {
+        url.setResourceValue_forKey_error(
+            Some(value.as_ref()),
+            objc2_foundation::NSURLIsExcludedFromBackupKey,
+        )
+    };
+    if let Err(err) = result {
+        tracing::warn!(
+            "couldn't exclude {} from Time Machine backups: {err}",
+            path.display()
+        );
+        return false;
+    }
+    true
+}

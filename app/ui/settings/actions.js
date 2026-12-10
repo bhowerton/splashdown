@@ -602,7 +602,8 @@ $("hk-add").addEventListener("click", () => editHook(null));
 $("hk-docs").addEventListener("click", () => invoke("hooks_docs_page").catch((e) => toast(String(e), true)));
 $("hk-secret-copy").addEventListener("click", async () => {
   try {
-    await navigator.clipboard.writeText(await invoke("hooks_secret"));
+    const secret = await invoke("hooks_secret");
+    await invoke("copy_text", { text: secret });
     toast("Webhook secret copied");
   } catch (e) {
     toast(String(e), true);
@@ -615,7 +616,8 @@ $("hk-secret-new").addEventListener("click", async () => {
   });
   if (!sure) return;
   try {
-    await navigator.clipboard.writeText(await invoke("hooks_new_secret"));
+    const secret = await invoke("hooks_new_secret");
+    await invoke("copy_text", { text: secret });
     toast("New webhook secret copied");
   } catch (e) {
     toast(String(e), true);

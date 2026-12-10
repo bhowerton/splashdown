@@ -63,6 +63,20 @@ pub use machine::{free_disk_bytes, memory_bytes, system_language};
 #[cfg(not(target_os = "macos"))]
 pub fn activate_self() {}
 
+/// Excludes `path` from OS backups (macOS Time Machine; no-op elsewhere).
+/// Best-effort: returns `true` when the exclusion attribute was applied.
+pub fn exclude_from_backup(path: &std::path::Path) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        imp::exclude_from_backup(path)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        false
+    }
+}
+
 /// Reading text aloud with Windows' own voices (on macOS it's the Apple
 /// shim's).
 #[cfg(windows)]
@@ -559,5 +573,24 @@ mod tests {
         assert!(is_terminal("WINDOWSTERMINAL.EXE"));
         assert!(!is_terminal("com.tinyspeck.slackmacgap"));
         assert!(!is_terminal("Code.exe"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn excludes_directory_from_time_machine() {
+        let dir =
+            std::env::temp_dir().join(format!("splashdown-backup-excl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(exclude_from_backup(&dir));
+        let attr = std::ffi::CString::new("com.apple.metadata:com_apple_backup_excludeItem")
+            .expect("valid cstr");
+        let path = std::ffi::CString::new(dir.to_str().unwrap()).expect("valid cstr");
+        // SAFETY: `path` and `attr` are NUL-terminated C strings; passing a
+        // null buffer and 0 size queries the attribute's byte length.
+        let len =
+            unsafe { libc::getxattr(path.as_ptr(), attr.as_ptr(), std::ptr::null_mut(), 0, 0, 0) };
+        assert!(len > 0, "expected Time Machine exclude xattr, got {len}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

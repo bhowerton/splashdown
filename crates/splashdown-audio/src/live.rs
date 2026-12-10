@@ -31,6 +31,8 @@ pub struct LiveAudio {
     /// Samples at the source rate held back until a whole resampling step
     /// is there, so nothing is lost or repeated between takes.
     carry: Vec<f32>,
+    /// Sample rate of `carry`, so a mid-stream rate change drops stale carry.
+    carry_rate: u32,
     stop: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
     /// Keeps a recording elsewhere (the macOS tap) alive.
@@ -77,6 +79,7 @@ impl LiveAudio {
             shared: shared.clone(),
             level: level.clone(),
             carry: Vec::new(),
+            carry_rate: 0,
             stop: Arc::default(),
             thread: None,
             _keep: Some(keep),
@@ -130,6 +133,7 @@ impl LiveAudio {
             shared,
             level,
             carry: Vec::new(),
+            carry_rate: 0,
             stop,
             thread: Some(thread),
             _keep: None,
@@ -142,6 +146,10 @@ impl LiveAudio {
         let new = std::mem::take(&mut *self.shared.samples.locked());
         if rate == 0 {
             return Vec::new();
+        }
+        if self.carry_rate != rate {
+            self.carry.clear();
+            self.carry_rate = rate;
         }
         self.carry.extend(new);
         // Resample whole steps only: rate / gcd input samples make an exact

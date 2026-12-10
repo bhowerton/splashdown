@@ -41,9 +41,11 @@ $targetDir = if ($profileName -eq "dev") { "debug" } else { $profileName }
 # machine, so what's tried here is what ships.
 . (Join-Path $PSScriptRoot "win-cpu-floor.ps1")
 
-# The app, plus the helper that runs the built-in local text model and the
-# MCP server for coding agents, which the app finds next to itself.
+# The app, plus the helper that runs the built-in local text model, the MCP
+# server for coding agents, and the slim CLI remote control.
 cargo build -p splashdown -p splashdown-llm -p splashdown-mcp --profile $profileName
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+cargo build -p splashdown-cli --no-default-features --profile $profileName
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 # A helper left from the previous build would keep the old model code, and

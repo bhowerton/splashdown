@@ -10,11 +10,9 @@
     "compose",
     "help",
     "call-offer",
-    "meeting-pill",
     "prompt"
   ],
   "permissions": [
-    "core:default",
-    "core:window:allow-start-dragging"
+    "core:default"
   ]
 }

@@ -6,6 +6,7 @@ mod capture;
 pub mod denoise;
 pub mod devices;
 pub mod file;
+pub mod flac;
 pub mod gain;
 pub mod live;
 pub mod playback;
@@ -28,7 +29,7 @@ pub fn prepare(clip: &AudioClip) -> Option<AudioClip> {
         resample::resample(&clip.samples, clip.sample_rate, TARGET_SAMPLE_RATE),
         TARGET_SAMPLE_RATE,
     );
-    vad::trim_silence(&resampled).filter(vad::has_voice)
+    vad::trim_voice_at(&resampled).map(|(clip, _)| clip)
 }
 
 /// Optional clean-up before speech-to-text, from the user's settings.
@@ -72,11 +73,9 @@ pub fn prepare_at(clip: &AudioClip, cleanup: Cleanup) -> Option<(AudioClip, std:
         resample::resample(&cleaned.samples, cleaned.sample_rate, TARGET_SAMPLE_RATE),
         TARGET_SAMPLE_RATE,
     );
-    let (trimmed, start) = vad::trim_silence_at(&resampled)?;
-    vad::has_voice(&trimmed).then(|| {
-        let offset = std::time::Duration::from_secs_f64(start as f64 / TARGET_SAMPLE_RATE as f64);
-        (trimmed, offset)
-    })
+    let (trimmed, start) = vad::trim_voice_at(&resampled)?;
+    let offset = std::time::Duration::from_secs_f64(start as f64 / TARGET_SAMPLE_RATE as f64);
+    Some((trimmed, offset))
 }
 
 /// `prepare` after the `cleanup` steps.

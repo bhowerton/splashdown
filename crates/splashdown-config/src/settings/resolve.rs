@@ -197,7 +197,10 @@ impl Settings {
         let base_url = (provider == AiProvider::Custom).then(|| {
             self.ai
                 .base_url
-                .clone()
+                .as_deref()
+                .map(str::trim)
+                .filter(|u| !u.is_empty())
+                .map(str::to_string)
                 .unwrap_or_else(|| defaults::CUSTOM_BASE_URL.into())
         });
         let fallback_models = match (&self.ai.fallback_models, provider) {
@@ -366,10 +369,8 @@ pub fn is_local_url(url: &str) -> bool {
         Some(v6) => v6.split(']').next().unwrap_or(""),
         None => authority.split(':').next().unwrap_or(""),
     };
-    matches!(
-        host.to_ascii_lowercase().as_str(),
-        "localhost" | "127.0.0.1" | "::1"
-    ) || host.ends_with(".localhost")
+    let host = host.to_ascii_lowercase();
+    matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1") || host.ends_with(".localhost")
 }
 
 pub(super) enum KeyNeed {

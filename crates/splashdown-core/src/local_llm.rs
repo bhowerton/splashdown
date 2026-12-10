@@ -21,6 +21,10 @@ pub enum LocalLlmRequest {
         user: String,
         temperature: f32,
         max_tokens: u32,
+        /// Emit incremental `Delta` lines as tokens are generated before the
+        /// final `Ok` line.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        stream: bool,
     },
     /// One vector per text, for finding notes by meaning (an embedding
     /// model). Replies `Vectors`, each of unit length.
@@ -49,6 +53,10 @@ impl LocalLlmRequest {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum LocalLlmReply {
+    /// One incremental piece of a streamed completion, sent before `Ok`.
+    Delta {
+        text: String,
+    },
     Ok {
         text: String,
     },
@@ -78,5 +86,8 @@ mod tests {
 
         let reply: LocalLlmReply = serde_json::from_str(r#"{"status":"too_long"}"#).unwrap();
         assert_eq!(reply, LocalLlmReply::TooLong);
+        let delta: LocalLlmReply =
+            serde_json::from_str(r#"{"status":"delta","text":"hi "}"#).unwrap();
+        assert_eq!(delta, LocalLlmReply::Delta { text: "hi ".into() });
     }
 }

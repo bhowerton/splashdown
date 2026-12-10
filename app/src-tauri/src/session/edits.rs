@@ -5,8 +5,85 @@
 
 use super::*;
 
+/// Prepared inputs for a background `Redo` run, executed off the session
+/// thread so History re-runs never block live dictation.
+pub(super) struct RedoJob {
+    pipeline: Arc<splashdown_core::Pipeline>,
+    job: TextJob,
+    replacements: crate::replacements::Replacements,
+}
+
+impl RedoJob {
+    pub(super) async fn run(self) -> Result<String, String> {
+        let outcome = self
+            .pipeline
+            .process_text(self.job)
+            .await
+            .map_err(|e| e.to_string())?;
+        crate::spend::record_outcome(&outcome);
+        Ok(self.replacements.apply(&outcome.text))
+    }
+}
+
+/// Prepared inputs for a background `Transform` run (meeting summaries, Notes
+/// rewrites, hooks), executed off the session thread so long summaries never
+/// freeze live dictation.
+pub(super) struct TransformJob {
+    pipeline: Arc<splashdown_core::Pipeline>,
+    transform_id: String,
+    transform_name: String,
+    original: String,
+    job: TextJob,
+}
+
+impl TransformJob {
+    pub(super) async fn run(self) -> Result<(String, TransformOutcome), String> {
+        let outcome = self
+            .pipeline
+            .process_text(self.job)
+            .await
+            .map_err(|e| errors::instruction(&e, &self.pipeline))?;
+        crate::spend::record_outcome(&outcome);
+        let mut outcome = outcome;
+        outcome.text = splashdown_config::tidy_answer(&self.transform_id, &outcome.text);
+        let unchanged = match &outcome.fallback {
+            Some(Fallback::Guard(splashdown_core::guard::GuardReason::Empty)) => {
+                Some("nothing came back, so nothing changed".to_string())
+            }
+            Some(Fallback::Guard(reason)) => {
+                Some(format!("left as it was ({})", reason.describe()))
+            }
+            Some(Fallback::ModelError(e)) => Some(format!("the AI didn't answer ({e})")),
+            None if splashdown_config::is_nothing_to_do(&outcome.text) => {
+                Some("found nothing to do".to_string())
+            }
+            None if outcome.text.trim() == self.original.trim() => {
+                Some("nothing to change".to_string())
+            }
+            None => None,
+        };
+        let text = if unchanged.is_some() {
+            self.original
+        } else {
+            outcome.text
+        };
+        let replaced = outcome
+            .replaced
+            .filter(|_| unchanged.is_none())
+            .map(|r| r.summary());
+        Ok((
+            self.transform_name,
+            TransformOutcome {
+                text,
+                unchanged,
+                replaced,
+            },
+        ))
+    }
+}
+
 impl Controller {
-    pub(super) fn redo(&self, r: &Redo) -> Result<String, String> {
+    pub(super) fn prepare_redo(&self, r: &Redo) -> Result<RedoJob, String> {
         let engine = self.engine.as_ref().map_err(Clone::clone)?;
         let preset = engine
             .presets
@@ -28,28 +105,27 @@ impl Controller {
             (None, true) => Mode::Dictate,
             (None, false) => Mode::Raw,
         };
-        let pipeline = engine.pipeline_for(preset);
-        let outcome = tauri::async_runtime::block_on(pipeline.process_text(TextJob {
-            mode,
-            content: r.raw.clone(),
-            instruction,
-            selection: None,
-            context,
-        }))
-        .map_err(|e| e.to_string())?;
-        crate::spend::record_outcome(&outcome);
-        Ok(engine.replacements.apply(&outcome.text))
+        Ok(RedoJob {
+            pipeline: engine.pipeline_arc_for(preset),
+            job: TextJob {
+                mode,
+                content: r.raw.clone(),
+                instruction,
+                selection: None,
+                context,
+            },
+            replacements: engine.replacements.clone(),
+        })
     }
 
-    /// Runs transform `id` on `text` with the AI, with `extra` (what the
-    /// user asked for) on top; with no `id`, `extra` is the instruction.
-    /// Returns its name and the result.
-    pub(super) fn run_transform(
+    /// Prepares transform `id` on `text` (with optional `extra` on top) so
+    /// callers can run it off the session thread.
+    pub(super) fn prepare_transform(
         &self,
         id: &str,
         text: &str,
         extra: Option<&str>,
-    ) -> Result<(String, TransformOutcome), String> {
+    ) -> Result<TransformJob, String> {
         let engine = self.engine.as_ref().map_err(Clone::clone)?;
         let extra = extra.map(str::trim).filter(|e| !e.is_empty());
         // A built-in the user's list doesn't have (it was edited before the
@@ -92,54 +168,35 @@ impl Controller {
         if text.trim().is_empty() {
             return Err("There's no text to change.".into());
         }
-        let pipeline = &engine.pipeline;
-        let outcome = tauri::async_runtime::block_on(pipeline.process_text(TextJob {
-            mode: Mode::Transform,
-            content: String::new(),
-            instruction: Some(transform.instruction.clone()),
-            selection: Some(text.to_string()),
-            context: splashdown_core::PromptContext {
-                // A transform by name, with nothing said on top, is its own
-                // saved instruction: not a spoken command to interpret.
-                saved_instruction: !id.is_empty() && extra.is_none(),
-                ..engine.context.clone()
+        Ok(TransformJob {
+            pipeline: engine.pipeline.clone(),
+            transform_id: transform.id.clone(),
+            transform_name: transform.name.clone(),
+            original: text.to_string(),
+            job: TextJob {
+                mode: Mode::Transform,
+                content: String::new(),
+                instruction: Some(transform.instruction.clone()),
+                selection: Some(text.to_string()),
+                context: splashdown_core::PromptContext {
+                    // A transform by name, with nothing said on top, is its own
+                    // saved instruction: not a spoken command to interpret.
+                    saved_instruction: !id.is_empty() && extra.is_none(),
+                    ..engine.context.clone()
+                },
             },
-        }))
-        .map_err(|e| errors::instruction(&e, pipeline))?;
-        crate::spend::record_outcome(&outcome);
-        let mut outcome = outcome;
-        outcome.text = splashdown_config::tidy_answer(&transform.id, &outcome.text);
-        let unchanged = match &outcome.fallback {
-            Some(Fallback::Guard(splashdown_core::guard::GuardReason::Empty)) => {
-                Some("nothing came back, so nothing changed".to_string())
-            }
-            Some(Fallback::Guard(reason)) => {
-                Some(format!("left as it was ({})", reason.describe()))
-            }
-            Some(Fallback::ModelError(e)) => Some(format!("the AI didn't answer ({e})")),
-            None if splashdown_config::is_nothing_to_do(&outcome.text) => {
-                Some("found nothing to do".to_string())
-            }
-            None if outcome.text.trim() == text.trim() => Some("nothing to change".to_string()),
-            None => None,
-        };
-        let text = if unchanged.is_some() {
-            text.to_string()
-        } else {
-            outcome.text
-        };
-        let replaced = outcome
-            .replaced
-            .filter(|_| unchanged.is_none())
-            .map(|r| r.summary());
-        Ok((
-            transform.name.clone(),
-            TransformOutcome {
-                text,
-                unchanged,
-                replaced,
-            },
-        ))
+        })
+    }
+
+    /// Runs transform `id` on `text` synchronously (for interactive shortcuts).
+    pub(super) fn run_transform(
+        &self,
+        id: &str,
+        text: &str,
+        extra: Option<&str>,
+    ) -> Result<(String, TransformOutcome), String> {
+        let prepared = self.prepare_transform(id, text, extra)?;
+        tauri::async_runtime::block_on(prepared.run())
     }
 
     /// A transform's shortcut in another app: the selection, or else the

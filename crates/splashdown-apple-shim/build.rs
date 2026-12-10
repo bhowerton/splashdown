@@ -70,8 +70,10 @@ fn main() {
     println!("cargo:rustc-link-lib=static:+whole-archive=SplashdownAppleShim");
 
     // The Swift runtime: the OS copy at run time, the SDK's stubs and the
-    // toolchain's compatibility libraries at link time.
-    let sdk = xcrun(&["--show-sdk-path"]);
+    // toolchain's compatibility libraries at link time. Pass `--sdk macosx`
+    // so xcrun returns Xcode's SDK rather than a mismatched CommandLineTools
+    // SDK when both are installed.
+    let sdk = xcrun(&["--sdk", "macosx", "--show-sdk-path"]);
     let swiftc = xcrun(&["--find", "swiftc"]);
     let toolchain = PathBuf::from(swiftc)
         .parent()

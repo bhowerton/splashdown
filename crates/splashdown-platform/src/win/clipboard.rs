@@ -504,6 +504,7 @@ pub(crate) fn paste_text(text: &str) -> Result<()> {
     check_not_blocked()?;
     let saved = take_pending().unwrap_or_else(snapshot);
     if !write_text(text, true) {
+        restore(&saved);
         return Err(PlatformError::Failed(
             "couldn't write to the clipboard".into(),
         ));
@@ -531,15 +532,15 @@ pub(crate) fn paste_text(text: &str) -> Result<()> {
     *PENDING_RESTORE.locked() = Some(PendingRestore { saved, ours, paste });
     std::thread::spawn(move || {
         std::thread::sleep(RESTORE_AFTER);
+        // Hold `PENDING_RESTORE` across the sequence check and restore so a
+        // concurrent paste cannot have its clipboard clobbered.
         let mut slot = PENDING_RESTORE.locked();
-        // A later paste, or a copy, took over the restore.
         if slot.as_ref().is_none_or(|p| p.paste != paste) {
             return;
         }
         let Some(pending) = slot.take() else {
             return;
         };
-        drop(slot);
         if sequence() == pending.ours {
             restore(&pending.saved);
         }

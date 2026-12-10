@@ -19,7 +19,7 @@ Thanks for helping. This file covers setting up, the checks a change has to pass
   winget install Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
   ```
   On an ARM64 PC, also add the "MSVC ARM64 build tools" component in the Visual Studio Installer.
-- The Windows platform layer (`crates/splashdown-platform/src/win/`) is complete, and signed Windows releases ship from it. A few things are macOS only for now: `splashdown://` links, Shortcuts actions, Apple's on-device models, remembering people by voice in meetings, and the computer-use spike.
+- The Windows platform layer (`crates/splashdown-platform/src/win/`) is complete, and signed Windows releases ship from it. A few things are macOS only for now: Shortcuts actions, Apple's on-device models, remembering people by voice in meetings, and the computer-use spike.
 
 ## Building and running
 

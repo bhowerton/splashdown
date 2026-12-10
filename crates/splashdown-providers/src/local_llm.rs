@@ -86,6 +86,8 @@ struct Process {
     /// The helper's replies, a line each, read on a thread of their own
     /// so waiting for one can give up.
     replies: Receiver<std::io::Result<String>>,
+    /// Bounded tail of helper stderr for diagnosing startup/runtime crashes.
+    stderr: Arc<Mutex<Vec<u8>>>,
 }
 
 impl LocalLlm {
@@ -130,29 +132,70 @@ impl TextModel for LocalLlm {
             user: req.user.clone(),
             temperature: req.temperature,
             max_tokens: req.max_tokens,
+            stream: false,
         };
         let helper = self.helper.clone();
         let reply = tokio::task::spawn_blocking(move || helper.locked().request(&request))
             .await
             .map_err(|e| ProviderError::Unavailable(format!("local model: {e}")))??;
-        match reply {
-            LocalLlmReply::Ok { text } => Ok(Completion {
-                text,
-                sources: Vec::new(),
-                usage: Usage::FREE,
-            }),
-            LocalLlmReply::TooLong => Err(ProviderError::TooLong),
-            LocalLlmReply::Vectors { .. } => Err(ProviderError::InvalidResponse(
-                "local model: unexpected reply".into(),
-            )),
-            LocalLlmReply::Error { message } => Err(ProviderError::Unavailable(format!(
-                "local model: {message}"
-            ))),
+        completion_from_reply(reply)
+    }
+
+    async fn complete_streaming(
+        &self,
+        req: &TextRequest,
+        on_text: &mut splashdown_core::OnText<'_>,
+    ) -> ProviderResult<Completion> {
+        let request = LocalLlmRequest::Complete {
+            model: self.model.clone(),
+            cpu_only: self.cpu_only,
+            system: req.system.clone(),
+            user: req.user.clone(),
+            temperature: req.temperature,
+            max_tokens: req.max_tokens,
+            stream: true,
+        };
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        let helper = self.helper.clone();
+        let mut handle = tokio::task::spawn_blocking(move || {
+            helper.locked().request_streaming(&request, |delta| {
+                let _ = tx.send(delta.to_string());
+            })
+        });
+        let mut so_far = String::new();
+        while let Some(delta) = rx.recv().await {
+            so_far.push_str(&delta);
+            // Don't stream hidden `<think>...</think>` blocks if a model emits one.
+            let visible = if so_far.starts_with("<think>") {
+                so_far
+                    .split_once("</think>")
+                    .map(|(_, rest)| rest.trim_start())
+            } else {
+                Some(so_far.as_str())
+            };
+            if let Some(text) = visible
+                && !text.is_empty()
+            {
+                on_text(text);
+            }
         }
+        let reply = (&mut handle)
+            .await
+            .map_err(|e| ProviderError::Unavailable(format!("local model: {e}")))??;
+        completion_from_reply(reply)
     }
 
     /// Starts the helper and loads the model in the background.
     fn warm_up(&self) {
+        // Skip spawning if the helper is already running or another call holds
+        // the lock (loading or completing a request).
+        if let Ok(guard) = self.helper.try_lock() {
+            if guard.process.is_some() {
+                return;
+            }
+        } else {
+            return;
+        }
         let request = LocalLlmRequest::Load {
             model: self.model.clone(),
             cpu_only: self.cpu_only,
@@ -209,6 +252,9 @@ impl LocalEmbedder {
     /// A vector for each of `texts` (notes, or pieces of them), each of
     /// unit length. Blocks while the model works.
     pub fn embed(&self, texts: &[String]) -> ProviderResult<Vec<Vec<f32>>> {
+        if texts.is_empty() {
+            return Ok(Vec::new());
+        }
         let request = LocalLlmRequest::Embed {
             model: self.model.clone(),
             cpu_only: false,
@@ -240,16 +286,29 @@ impl Helper {
     /// can't start, or its graphics driver fails) is given up for the
     /// next one, if there is one.
     fn request(&mut self, request: &LocalLlmRequest) -> ProviderResult<LocalLlmReply> {
+        self.request_streaming(request, |_| {})
+    }
+
+    fn request_streaming(
+        &mut self,
+        request: &LocalLlmRequest,
+        mut on_delta: impl FnMut(&str),
+    ) -> ProviderResult<LocalLlmReply> {
         let line = serde_json::to_string(request)
             .map_err(|e| ProviderError::InvalidResponse(e.to_string()))?;
         let mut attempt = 0;
         loop {
+            let mut emitted = false;
+            let mut forward = |delta: &str| {
+                emitted = true;
+                on_delta(delta);
+            };
             let result = match self.process.as_mut() {
-                Some(process) => process.round_trip(&line, ANSWER_LIMIT),
+                Some(process) => process.round_trip_streaming(&line, ANSWER_LIMIT, &mut forward),
                 None => match self.spawn() {
                     Ok(process) => {
                         let process = self.process.insert(process);
-                        process.round_trip(&line, ANSWER_LIMIT)
+                        process.round_trip_streaming(&line, ANSWER_LIMIT, &mut forward)
                     }
                     Err(e) => Err(std::io::Error::other(e.to_string())),
                 },
@@ -261,6 +320,13 @@ impl Helper {
                 }
                 Err(e) => {
                     self.stop();
+                    // If deltas were already emitted to the caller, don't retry
+                    // and stream duplicate text.
+                    if emitted {
+                        return Err(ProviderError::Unavailable(format!(
+                            "local model stopped: {e}"
+                        )));
+                    }
                     // A helper that hung once would hang again: it isn't
                     // asked a second time (a build that has never answered
                     // still gives way to the next one, below).
@@ -301,31 +367,60 @@ impl Helper {
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| {
                 ProviderError::Unavailable(format!("couldn't start the local model: {e}"))
             })?;
+        let pid = child.id();
         let stdin = child.stdin.take().expect("piped");
         let mut stdout = BufReader::new(child.stdout.take().expect("piped"));
+        let stderr_buf = Arc::new(Mutex::new(Vec::new()));
+        if let Some(mut err_pipe) = child.stderr.take() {
+            let err_sink = stderr_buf.clone();
+            let _ = std::thread::Builder::new()
+                .name("splashdown-llm-stderr".into())
+                .spawn(move || {
+                    use std::io::Read;
+                    const MAX_ERR: usize = 4096;
+                    let mut chunk = [0u8; 1024];
+                    loop {
+                        match err_pipe.read(&mut chunk) {
+                            Ok(0) => break,
+                            Ok(n) => {
+                                let mut buf = err_sink.locked();
+                                buf.extend_from_slice(&chunk[..n]);
+                                if buf.len() > MAX_ERR {
+                                    let drop_n = buf.len() - MAX_ERR;
+                                    buf.drain(..drop_n);
+                                }
+                            }
+                            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                            Err(_) => break,
+                        }
+                    }
+                });
+        }
         let (send, replies) = channel();
         // Ends when the helper does (its output closes), or when nobody
-        // waits for replies any more.
+        // waits for replies any more; clears `pid` from `RUNNING` on exit so
+        // PID reuse cannot cause `stop_all_helpers` to signal another process.
         let reading = std::thread::Builder::new()
             .name("splashdown-llm-replies".into())
             .spawn(move || {
                 loop {
                     let mut line = String::new();
                     let read = match stdout.read_line(&mut line) {
-                        Ok(0) => return,
+                        Ok(0) => break,
                         Ok(_) => Ok(line),
                         Err(e) => Err(e),
                     };
                     let failed = read.is_err();
                     if send.send(read).is_err() || failed {
-                        return;
+                        break;
                     }
                 }
+                RUNNING.locked().retain(|&r| r != pid);
             });
         if let Err(e) = reading {
             let _ = child.kill();
@@ -334,11 +429,12 @@ impl Helper {
                 "couldn't start the local model: {e}"
             )));
         }
-        RUNNING.locked().push(child.id());
+        RUNNING.locked().push(pid);
         Ok(Process {
             child,
             stdin,
             replies,
+            stderr: stderr_buf,
         })
     }
 
@@ -353,26 +449,66 @@ impl Helper {
 }
 
 impl Process {
+    #[cfg(all(test, unix))]
     fn round_trip(&mut self, line: &str, limit: Duration) -> std::io::Result<LocalLlmReply> {
+        self.round_trip_streaming(line, limit, &mut |_| {})
+    }
+
+    fn round_trip_streaming(
+        &mut self,
+        line: &str,
+        limit: Duration,
+        on_delta: &mut impl FnMut(&str),
+    ) -> std::io::Result<LocalLlmReply> {
         writeln!(self.stdin, "{line}")?;
         self.stdin.flush()?;
-        let reply = match self.replies.recv_timeout(limit) {
-            Ok(reply) => reply?,
-            Err(RecvTimeoutError::Timeout) => {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::TimedOut,
-                    format!("no answer in {} s", limit.as_secs()),
-                ));
+        let deadline = std::time::Instant::now() + limit;
+        loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            let reply_line = match self.replies.recv_timeout(left) {
+                Ok(reply) => reply?,
+                Err(RecvTimeoutError::Timeout) => {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        format!("no answer in {} s", limit.as_secs()),
+                    ));
+                }
+                Err(RecvTimeoutError::Disconnected) => {
+                    let err = String::from_utf8_lossy(&self.stderr.locked())
+                        .trim()
+                        .to_string();
+                    let msg = if err.is_empty() {
+                        "the helper exited".to_string()
+                    } else {
+                        format!("the helper exited: {err}")
+                    };
+                    return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, msg));
+                }
+            };
+            let reply: LocalLlmReply = serde_json::from_str(&reply_line)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+            match reply {
+                LocalLlmReply::Delta { text } => on_delta(&text),
+                terminal => return Ok(terminal),
             }
-            Err(RecvTimeoutError::Disconnected) => {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::UnexpectedEof,
-                    "the helper exited",
-                ));
-            }
-        };
-        serde_json::from_str(&reply)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+        }
+    }
+}
+
+fn completion_from_reply(reply: LocalLlmReply) -> ProviderResult<Completion> {
+    match reply {
+        LocalLlmReply::Ok { text } => Ok(Completion {
+            text,
+            sources: Vec::new(),
+            usage: Usage::FREE,
+        }),
+        LocalLlmReply::TooLong => Err(ProviderError::TooLong),
+        LocalLlmReply::Vectors { .. } | LocalLlmReply::Delta { .. } => Err(
+            ProviderError::InvalidResponse("local model: unexpected reply".into()),
+        ),
+        LocalLlmReply::Error { message } => Err(ProviderError::Unavailable(format!(
+            "local model: {message}"
+        ))),
     }
 }
 

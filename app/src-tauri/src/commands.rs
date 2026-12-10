@@ -26,12 +26,32 @@ pub async fn get_state(state: State<'_, AppState>) -> Result<Snapshot, String> {
     Ok(state.snapshot())
 }
 
+/// Restricts privileged settings/secrets/hooks commands to trusted windows
+/// so panels displaying external or user-edited content (`ask`, `compose`,
+/// `notes`, `call-offer`) cannot mutate settings, trust hooks, or read secrets.
+pub(crate) fn require_window(
+    window: &tauri::WebviewWindow,
+    allowed: &[&str],
+) -> Result<(), String> {
+    if allowed.contains(&window.label()) {
+        Ok(())
+    } else {
+        tracing::warn!(
+            "refused privileged command from window {:?}",
+            window.label()
+        );
+        Err("Not allowed from this window.".into())
+    }
+}
+
 #[tauri::command]
 pub async fn save_settings(
     settings: Settings,
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     app: AppHandle,
 ) -> Result<Saved, String> {
+    require_window(&window, &["settings", "onboarding"])?;
     if let Some(problem) = settings.hotkey_problem() {
         return Err(problem.into());
     }
@@ -46,6 +66,9 @@ pub async fn save_settings(
         // The notes folder is changed from the Notes window, so a Settings
         // window opened earlier mustn't put the old one back.
         settings.notes.folder = current.notes.folder.clone();
+        // Sync folder and device id are managed by the sync commands.
+        settings.sync.folder = current.sync.folder.clone();
+        settings.sync.device_id = current.sync.device_id.clone();
         // Set by the first meeting, which Settings may not have seen.
         settings.notes.meeting_reminded |= current.notes.meeting_reminded;
         settings.general.settle_learned();
@@ -56,6 +79,7 @@ pub async fn save_settings(
         settings
     };
     reflect_settings(&app, &state, &settings);
+    crate::sync::notify_local_change(&app);
     let engine_error = state.apply().await;
     Ok(Saved {
         state: state.snapshot(),
@@ -88,8 +112,10 @@ pub async fn save_key(
     name: Option<KeyName>,
     value: String,
     base_url: Option<String>,
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
 ) -> Result<KeySaved, String> {
+    require_window(&window, &["settings", "onboarding"])?;
     let value = value.trim().to_string();
     if value.is_empty() {
         return Err("Paste a key first.".into());
@@ -248,7 +274,12 @@ pub async fn check_model(step: String, state: State<'_, AppState>) -> Result<Str
 }
 
 #[tauri::command]
-pub async fn delete_key(name: KeyName, state: State<'_, AppState>) -> Result<Saved, String> {
+pub async fn delete_key(
+    name: KeyName,
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<Saved, String> {
+    require_window(&window, &["settings"])?;
     splashdown_config::delete_key(name)?;
     let engine_error = state.apply().await;
     Ok(Saved {

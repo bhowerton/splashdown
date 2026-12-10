@@ -93,11 +93,16 @@ impl Endpoint {
     }
 
     fn new(flavor: Flavor, base_url: &str, api_key: Option<String>) -> Self {
-        let http = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(60))
-            .build()
-            .expect("HTTP client");
+        static SHARED_HTTP: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+        let http = SHARED_HTTP
+            .get_or_init(|| {
+                reqwest::Client::builder()
+                    .connect_timeout(Duration::from_secs(10))
+                    .timeout(Duration::from_secs(60))
+                    .build()
+                    .expect("HTTP client")
+            })
+            .clone();
         Self {
             flavor,
             base_url: base_url.trim_end_matches('/').to_string(),
@@ -237,6 +242,21 @@ impl Endpoint {
                 Self::send_once(retry).await.map_err(Failure::into_error)
             }
             (result, _) => result.map_err(Failure::into_error),
+        }
+    }
+
+    /// Like `send_json`, but accepts a builder closure so non-cloneable bodies
+    /// (multipart uploads) still retry once on transient 429/5xx responses.
+    pub(crate) async fn send_json_retry(
+        &self,
+        build: impl Fn() -> reqwest::RequestBuilder,
+    ) -> Result<Value, ProviderError> {
+        match Self::send_once(build()).await {
+            Err(Failure::Transient(_)) => {
+                tokio::time::sleep(RETRY_DELAY).await;
+                Self::send_once(build()).await.map_err(Failure::into_error)
+            }
+            result => result.map_err(Failure::into_error),
         }
     }
 

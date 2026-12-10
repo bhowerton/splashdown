@@ -8,13 +8,67 @@ let state = null;
 
 // ---------------------------------------------------------------- tabs
 
+/** Grouped sections that share one sidebar entry with a top switcher, keeping
+ *  every direct hash (#meetings, #spending, #insights, #permissions, #about)
+ *  working transparently. */
+const SUBTAB_GROUPS = [
+  { nav: "notes", tabs: [["notes", "Notes"], ["meetings", "Meetings"]] },
+  { nav: "providers", tabs: [["providers", "AI Models"], ["spending", "Spending"]] },
+  { nav: "history", tabs: [["history", "History"], ["insights", "Insights"]] },
+  { nav: "privacy", tabs: [["privacy", "Privacy"], ["sync", "Sync"], ["permissions", "Permissions"], ["about", "About"]] },
+];
+
+function groupForTab(tab) {
+  return SUBTAB_GROUPS.find((g) => g.tabs.some(([id]) => id === tab)) ?? null;
+}
+
+function renderSubtabs(tab) {
+  const bar = $("subtabs");
+  if (!bar) return;
+  const group = groupForTab(tab);
+  bar.hidden = !group;
+  if (!group) {
+    bar.replaceChildren();
+    return;
+  }
+  const needsPerm = state && !permissionsDone();
+  bar.replaceChildren(
+    ...group.tabs.map(([id, label]) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.role = "tab";
+      const on = id === tab;
+      b.className = on ? "on" : "";
+      b.setAttribute("aria-selected", String(on));
+      b.textContent = label;
+      if (id === "permissions" && needsPerm) {
+        const dot = document.createElement("span");
+        dot.className = "dot-warn subtab-dot";
+        dot.setAttribute("aria-hidden", "true");
+        b.append(dot);
+      }
+      b.onclick = () => {
+        try {
+          history.replaceState(null, "", `#${id}`);
+        } catch {
+          /* ignore */
+        }
+        showTab(id);
+      };
+      return b;
+    }),
+  );
+}
+
 function showTab(tab = (location.hash || "#general").slice(1)) {
+  if (!document.getElementById(`tab-${tab}`)) tab = "general";
   if (tab === "history") loadHistory();
   if (tab === "insights") loadInsights();
   if (tab === "presets") loadRecentApps();
   if (tab === "general") loadMicrophones();
   // Asks each agent's own program, so only when the tab is shown.
   if (tab === "privacy") renderCodingAgents();
+  if (tab === "sync") loadSync();
   if (tab === "about") {
     invoke("cli_path").then((path) => {
       $("about-cli-row").hidden = !path;
@@ -22,12 +76,14 @@ function showTab(tab = (location.hash || "#general").slice(1)) {
     }).catch(() => {});
   }
   document.querySelectorAll(".tab").forEach((s) => (s.hidden = s.id !== `tab-${tab}`));
+  const navTab = groupForTab(tab)?.nav ?? tab;
   document.querySelectorAll(".side a[data-tab]").forEach((a) => {
-    const on = a.dataset.tab === tab;
+    const on = a.dataset.tab === navTab;
     a.classList.toggle("on", on);
     if (on) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   });
+  renderSubtabs(tab);
   document.querySelector(`#tab-${tab} h1`)?.setAttribute("tabindex", "-1");
 }
 document.querySelectorAll(".side a[data-tab]").forEach((a) => {
@@ -55,6 +111,7 @@ function render() {
   renderPermissions();
   renderPresets();
   renderPrivacy();
+  renderSyncCheckboxes();
   renderActions();
   renderSnippets();
   renderReplacements();
@@ -231,6 +288,7 @@ function collect() {
   s.general.reply_in_their_language = $("gen-their").checked;
   s.general.mini_bar = $("gen-mini-bar").checked ? true : null;
   s.general.noise_reduction = $("gen-noise").checked ? true : null;
+  s.general.warm_mic = $("gen-warm-mic").checked ? true : null;
   s.general.history_days = Number($("hist-days").value) || null;
   // Turn down (the default) is saved as unset.
   s.general.other_sounds = $("gen-other-audio").value === "lower" ? null : $("gen-other-audio").value;
@@ -248,6 +306,13 @@ function collect() {
   s.general.microphone_backup = (s.general.microphone && $("gen-mic-backup").value) || null;
   s.general.budget = collectBudget();
   s.general.local_only = $("pv-local").checked;
+  s.sync = {
+    ...(s.sync ?? {}),
+    vocabulary: $("sync-vocab").checked ? null : false,
+    snippets: $("sync-snippets").checked ? null : false,
+    presets: $("sync-presets").checked ? null : false,
+    style: $("sync-style").checked ? null : false,
+  };
   s.general.share_app_name = $("pv-appname").checked ? null : false;
   s.general.share_recent = $("pv-recent").checked ? null : false;
   s.general.compose_reads_window = $("pv-window").checked ? null : false;
@@ -278,20 +343,29 @@ function collect() {
   return s;
 }
 
-async function save(settings = collect()) {
-  // Matching keys are already flagged next to them (renderHotkeyTip);
-  // saving would only be refused.
-  if (settings.hotkeys.dictation === settings.hotkeys.instruction) return;
-  try {
-    const r = await invoke("save_settings", { settings });
-    state = r.state;
-    render();
-    if (r.engine_error) toast(`Saved — but dictation isn't ready: ${r.engine_error}`, true);
-    else toast("Saved");
-  } catch (e) {
-    toast(String(e), true);
-    render();
-  }
+/** Serializes `save_settings` calls so rapid or coupled edits never overwrite
+ *  newer state with an out-of-order response. */
+let saveQueue = Promise.resolve();
+
+function save(settings) {
+  const run = async () => {
+    const payload = settings ?? collect();
+    // Matching keys are already flagged next to them (renderHotkeyTip);
+    // saving would only be refused.
+    if (payload.hotkeys.dictation === payload.hotkeys.instruction) return;
+    try {
+      const r = await invoke("save_settings", { settings: payload });
+      state = r.state;
+      render();
+      if (r.engine_error) toast(`Saved — but dictation isn't ready: ${r.engine_error}`, true);
+      else toast("Saved");
+    } catch (e) {
+      toast(String(e), true);
+      render();
+    }
+  };
+  saveQueue = saveQueue.then(run, run);
+  return saveQueue;
 }
 
 /** Re-reads everything (used after errors). Shows what went wrong if it
@@ -437,5 +511,5 @@ window.addEventListener("focus", () => {
   loadMicrophones();
   // Until setup is finished, start on the Permissions tab.
   if (!location.hash && !permissionsDone()) showTab("permissions");
-  setInterval(pollPermissions, 2000);
+  startPermissionPolling();
 })();

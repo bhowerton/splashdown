@@ -25,10 +25,26 @@ function renderPermissions() {
   $("perm-intro").hidden = done;
   $("perm-key").textContent = dictationKeyLabel(state);
   $("perm-badge").hidden = done;
+  const subtabDot = document.querySelector("#subtabs .subtab-dot");
+  if (subtabDot) subtabDot.hidden = done;
 }
 
-/** Permissions change in System Settings; keep the indicators current. */
+/** Permissions change in System Settings; keep the indicators current while
+ *  any permission is still missing and the window is visible. */
+let permPollTimer = null;
+
+function startPermissionPolling() {
+  if (permPollTimer || !state || permissionsDone()) return;
+  permPollTimer = setInterval(pollPermissions, 2000);
+}
+
 async function pollPermissions() {
+  if (!state || permissionsDone()) {
+    clearInterval(permPollTimer);
+    permPollTimer = null;
+    return;
+  }
+  if (document.hidden) return;
   try {
     const fresh = await invoke("get_state");
     const wasDone = permissionsDone();
@@ -36,7 +52,11 @@ async function pollPermissions() {
     state.permissions = fresh.permissions;
     renderPermissions();
     if (!hadAx && fresh.permissions.accessibility) toast("Accessibility allowed");
-    if (!wasDone && permissionsDone()) toast("All set — try dictating");
+    if (!wasDone && permissionsDone()) {
+      toast("All set — try dictating");
+      clearInterval(permPollTimer);
+      permPollTimer = null;
+    }
   } catch {
     /* window closing */
   }

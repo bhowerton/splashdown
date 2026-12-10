@@ -180,10 +180,14 @@ pub fn key_source(name: KeyName) -> Option<KeySource> {
     }
 }
 
-/// Saves a key to the keychain.
+/// Saves a key to the keychain. A blank value deletes any existing entry.
 pub fn store_key(name: KeyName, value: &str) -> Result<(), String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return delete_key(name);
+    }
     entry(name)?
-        .set_password(value.trim())
+        .set_password(trimmed)
         .map_err(|e| e.to_string())
 }
 
@@ -224,15 +228,29 @@ fn entry(name: KeyName) -> Result<keyring::Entry, String> {
 fn env_key(name: KeyName) -> Option<String> {
     std::env::var(name.env_var())
         .ok()
-        .filter(|v| !v.trim().is_empty())
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
 }
 
 fn keychain_key(name: KeyName) -> Option<String> {
-    entry(name)
-        .ok()?
-        .get_password()
-        .ok()
-        .filter(|v| !v.trim().is_empty())
+    let entry = match entry(name) {
+        Ok(e) => e,
+        Err(e) => {
+            tracing::warn!("keychain entry for {} failed: {e}", name.account());
+            return None;
+        }
+    };
+    match entry.get_password() {
+        Ok(v) => {
+            let trimmed = v.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_string())
+        }
+        Err(keyring::Error::NoEntry) => None,
+        Err(e) => {
+            tracing::warn!("keychain read for {} failed: {e}", name.account());
+            None
+        }
+    }
 }
 
 #[cfg(test)]

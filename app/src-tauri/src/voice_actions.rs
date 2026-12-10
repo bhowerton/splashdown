@@ -308,10 +308,20 @@ pub(crate) fn mailto(
     subject: Option<&str>,
     body: &str,
 ) -> Result<String, String> {
-    // An address only: a name ("Dana") is left for the user to fill in.
+    // One or more comma-separated addresses: a bare name ("Dana") is left for
+    // the user to fill in. Reject query/header delimiters (`?`, `&`, `;`, `#`,
+    // `/`, `\`) and control characters so `to` cannot inject `bcc`/`cc`/`body`.
+    let valid_addr = |a: &str| {
+        a.contains('@')
+            && !a.chars().any(|c| {
+                c.is_whitespace()
+                    || c.is_control()
+                    || matches!(c, '?' | '&' | ';' | '#' | '/' | '\\')
+            })
+    };
     let to = to
         .map(str::trim)
-        .filter(|t| t.contains('@') && !t.contains(char::is_whitespace))
+        .filter(|t| !t.is_empty() && t.split(',').all(valid_addr))
         .unwrap_or("");
     let mut params = vec![("body", body)];
     if let Some(subject) = subject {
@@ -643,7 +653,13 @@ fn run_shortcut(
         command.arg("run").arg(&name);
         let input_file = match input {
             Some(text) => {
-                let path = std::env::temp_dir().join("splashdown-shortcut-input.txt");
+                use std::sync::atomic::{AtomicU64, Ordering};
+                static SEQ: AtomicU64 = AtomicU64::new(0);
+                let path = std::env::temp_dir().join(format!(
+                    "splashdown-shortcut-input-{}-{}.txt",
+                    std::process::id(),
+                    SEQ.fetch_add(1, Ordering::Relaxed)
+                ));
                 std::fs::write(&path, text).map_err(|e| e.to_string())?;
                 command.arg("--input-path").arg(&path);
                 Some(path)
@@ -652,7 +668,7 @@ fn run_shortcut(
         };
         let mut child = command
             .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
             .spawn()
             .map_err(|e| format!("Couldn't run the Shortcut: {e}"))?;
         let started = Instant::now();
@@ -665,14 +681,28 @@ fn run_shortcut(
             }
             std::thread::sleep(Duration::from_millis(100));
         };
-        if let Some(path) = input_file {
-            let _ = std::fs::remove_file(path);
-        }
         match status {
-            Some(s) if s.success() => done(format!("Ran “{name}”")),
-            Some(_) => Err(format!("“{name}” stopped with an error")),
-            // Still running (or waiting for an answer of its own): left be.
-            None => done(format!("“{name}” is still running")),
+            Some(s) => {
+                if let Some(path) = input_file {
+                    let _ = std::fs::remove_file(path);
+                }
+                if s.success() {
+                    done(format!("Ran “{name}”"))
+                } else {
+                    Err(format!("“{name}” stopped with an error"))
+                }
+            }
+            // Still running (or waiting for an answer of its own): reap and
+            // clean up its input file once it exits.
+            None => {
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                    if let Some(path) = input_file {
+                        let _ = std::fs::remove_file(path);
+                    }
+                });
+                done(format!("“{name}” is still running"))
+            }
         }
     }
     #[cfg(not(target_os = "macos"))]

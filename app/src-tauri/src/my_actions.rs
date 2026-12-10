@@ -143,17 +143,39 @@ fn run_program(name: &str, path: &str, args: &[String]) -> Result<String, String
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("Couldn't run “{name}”: {e}"))?;
+    // Drain stderr continuously so a noisy script can never deadlock on a full
+    // pipe, capping kept bytes to avoid unbounded memory growth.
+    let stderr_handle = child.stderr.take().map(|mut err| {
+        std::thread::spawn(move || {
+            use std::io::Read;
+            const MAX_ERR: usize = 64 * 1024;
+            let mut kept = Vec::new();
+            let mut buf = [0u8; 4096];
+            loop {
+                match err.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        if kept.len() < MAX_ERR {
+                            let take = (MAX_ERR - kept.len()).min(n);
+                            kept.extend_from_slice(&buf[..take]);
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(_) => break,
+                }
+            }
+            String::from_utf8_lossy(&kept).into_owned()
+        })
+    });
     let started = Instant::now();
     loop {
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
             if status.success() {
                 return Ok(format!("Ran “{name}”"));
             }
-            let mut said = String::new();
-            if let Some(mut err) = child.stderr.take() {
-                use std::io::Read;
-                let _ = err.read_to_string(&mut said);
-            }
+            let said = stderr_handle
+                .and_then(|h| h.join().ok())
+                .unwrap_or_default();
             let first = said.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
             tracing::info!("{name} exited with {status}");
             return Err(if first.is_empty() {
@@ -163,7 +185,14 @@ fn run_program(name: &str, path: &str, args: &[String]) -> Result<String, String
             });
         }
         if started.elapsed() > WAIT {
-            // Left to finish on its own.
+            // Left to finish on its own; reap it on a background thread so it
+            // doesn't linger as a zombie while stderr continues draining.
+            std::thread::spawn(move || {
+                let _ = child.wait();
+                if let Some(h) = stderr_handle {
+                    let _ = h.join();
+                }
+            });
             return Ok(format!("“{name}” is still running"));
         }
         std::thread::sleep(Duration::from_millis(100));

@@ -66,6 +66,46 @@ fn with_stored<T>(f: impl FnOnce(&mut Stored) -> (T, bool)) -> T {
     out
 }
 
+/// All non-empty learned writing-style profiles (by kind key), for sync.
+/// Raw draft samples are never included.
+pub fn all_profiles() -> std::collections::BTreeMap<String, String> {
+    with_stored(|s| {
+        let map = s
+            .kinds
+            .iter()
+            .filter_map(|(k, v)| {
+                let p = v.profile.trim();
+                (!p.is_empty()).then(|| (k.clone(), p.to_string()))
+            })
+            .collect();
+        (map, false)
+    })
+}
+
+/// Applies synced writing-style profiles without touching local draft samples.
+/// Returns `true` if any stored profile changed.
+pub fn apply_synced_profiles(profiles: &std::collections::BTreeMap<String, String>) -> bool {
+    with_stored(|s| {
+        let mut changed = false;
+        for kind in Kind::ALL {
+            let key = kind.key();
+            let next = profiles.get(key).map(|v| v.trim()).unwrap_or("");
+            let cur = s.kinds.get(key).map(|k| k.profile.trim()).unwrap_or("");
+            if cur != next {
+                if next.is_empty() {
+                    if let Some(entry) = s.kinds.get_mut(key) {
+                        entry.profile.clear();
+                    }
+                } else {
+                    s.kinds.entry(key.to_string()).or_default().profile = next.to_string();
+                }
+                changed = true;
+            }
+        }
+        (changed, changed)
+    })
+}
+
 /// The profile Compose follows in `kind` of app, if there is one.
 pub fn profile(kind: Kind) -> Option<String> {
     with_stored(|s| {
@@ -143,6 +183,7 @@ fn update(app: &AppHandle, kind: Kind) {
             });
             tracing::info!("wrote the {} style again", kind.key());
             crate::state::settings_changed_elsewhere(app);
+            crate::sync::notify_local_change(app);
         }
         Err(e) => tracing::warn!("couldn't write the writing style: {e}"),
     }
@@ -182,21 +223,23 @@ pub fn style_profiles() -> Vec<StyleView> {
 /// The user's own wording for a kind's profile; the next update starts
 /// from it.
 #[tauri::command]
-pub fn style_set_profile(kind: String, profile: String) -> Result<(), String> {
+pub fn style_set_profile(kind: String, profile: String, app: AppHandle) -> Result<(), String> {
     let kind = Kind::from_key(&kind).ok_or("Unknown kind of app")?;
     with_stored(|s| {
         s.kinds.entry(kind.key().to_string()).or_default().profile = profile.trim().to_string();
         ((), true)
     });
+    crate::sync::notify_local_change(&app);
     Ok(())
 }
 
 /// Forgets every style and every kept draft.
 #[tauri::command]
-pub fn style_forget() {
+pub fn style_forget(app: AppHandle) {
     with_stored(|s| {
         *s = Stored::default();
         ((), true)
     });
+    crate::sync::notify_local_change(&app);
     tracing::info!("forgot the writing style");
 }

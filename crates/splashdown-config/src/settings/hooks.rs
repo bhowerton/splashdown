@@ -506,6 +506,8 @@ impl Hook {
 
 /// What's wrong with a web address to send to, if anything.
 fn web_problem(url: &str) -> Option<String> {
+    let is_https = url.starts_with("https://");
+    let is_http = url.starts_with("http://");
     let rest = url
         .strip_prefix("https://")
         .or_else(|| url.strip_prefix("http://"));
@@ -514,6 +516,26 @@ fn web_problem(url: &str) -> Option<String> {
     }
     if url.chars().any(char::is_whitespace) {
         return Some("A web address can't have spaces.".into());
+    }
+    if is_http && !is_https && !super::resolve::is_local_url(url) {
+        return Some("Use https:// for web addresses outside this computer.".into());
+    }
+    // Block cloud-provider metadata endpoints (link-local 169.254.169.254).
+    let authority = rest
+        .unwrap_or("")
+        .split(['/', '\\', '?', '#'])
+        .next()
+        .unwrap_or("");
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, h)| h)
+        .trim_start_matches('[')
+        .split([':', ']'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if host == "169.254.169.254" || host == "metadata.google.internal" {
+        return Some("That web address isn't allowed.".into());
     }
     None
 }

@@ -115,19 +115,52 @@ pub fn trim_silence(clip: &AudioClip) -> Option<AudioClip> {
     trim_silence_at(clip).map(|(clip, _)| clip)
 }
 
+/// Maximum distance (ms) from Silero's speech span that loudness may expand
+/// the trim bounds (for breathy whispered onsets), preventing distant bumps
+/// or keystrokes from pulling seconds of non-speech noise into the clip.
+const LOUD_EDGE_MS: usize = 300;
+
 /// `trim_silence`, and how many samples were cut from the start.
 pub fn trim_silence_at(clip: &AudioClip) -> Option<(AudioClip, usize)> {
+    let (trimmed, start, _) = trim_inner(clip)?;
+    Some((trimmed, start))
+}
+
+/// Trims silence and verifies the clip contains a voice in a single pass:
+/// when the neural speech detector (Silero) is active, its span already
+/// proves `>= MIN_SPEECH_MS` of speech so it isn't run a second time on the
+/// trimmed slice; without it, loudness trims and `earshot` verifies voice.
+pub fn trim_voice_at(clip: &AudioClip) -> Option<(AudioClip, usize)> {
+    let (trimmed, start, detector_verified) = trim_inner(clip)?;
+    if detector_verified || has_voice_earshot(&trimmed) {
+        Some((trimmed, start))
+    } else {
+        None
+    }
+}
+
+fn trim_inner(clip: &AudioClip) -> Option<(AudioClip, usize, bool)> {
     let loud = speech_span(&by_loudness(clip), clip);
-    let (start, end) = match by_detector(clip) {
+    let (start, end, verified) = match by_detector(clip) {
         Some(detected) => {
             let (start, end) = speech_span(&detected, clip)?;
-            loud.map_or((start, end), |(s, e)| (start.min(s), end.max(e)))
+            let edge = LOUD_EDGE_MS * clip.sample_rate as usize / 1000;
+            let (start, end) = loud.map_or((start, end), |(s, e)| {
+                let s = s.max(start.saturating_sub(edge));
+                let e = e.min(end.saturating_add(edge).min(clip.samples.len()));
+                (start.min(s), end.max(e))
+            });
+            (start, end, true)
         }
-        None => loud?,
+        None => {
+            let (s, e) = loud?;
+            (s, e, false)
+        }
     };
     Some((
         AudioClip::new(clip.samples[start..end].to_vec(), clip.sample_rate),
         start,
+        verified,
     ))
 }
 
@@ -202,15 +235,19 @@ fn pause(
         .voiced
         .len()
         .saturating_sub((guard_ms as usize * clip.sample_rate as usize / 1000).div_ceil(frame));
+    let mut seen_speech = voicing.voiced.iter().take(first).any(|&v| v);
     let mut best = None;
     let mut run_start = None;
     for (i, &voiced) in voicing.voiced.iter().enumerate().take(last).skip(first) {
         if !voiced {
-            let start = *run_start.get_or_insert(i);
-            if i + 1 - start >= min_frames {
-                best = Some((start + i).div_ceil(2) * frame);
+            if seen_speech {
+                let start = *run_start.get_or_insert(i);
+                if i + 1 - start >= min_frames {
+                    best = Some((start + i).div_ceil(2) * frame);
+                }
             }
         } else {
+            seen_speech = true;
             run_start = None;
         }
     }
@@ -271,6 +308,10 @@ pub fn has_voice(clip: &AudioClip) -> bool {
         let needed = voicing.frames(MIN_SPEECH_MS, clip.sample_rate);
         return voicing.voiced.iter().filter(|&&v| v).count() >= needed;
     }
+    has_voice_earshot(clip)
+}
+
+fn has_voice_earshot(clip: &AudioClip) -> bool {
     let mut detector = earshot::Detector::default();
     clip.samples
         .as_chunks::<VOICE_FRAME>()

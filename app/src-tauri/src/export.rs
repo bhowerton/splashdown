@@ -45,7 +45,12 @@ fn save_to_downloads(name: &str, extension: &str, text: &str) -> Result<String, 
 /// Saves every history entry (time, app, mode, what was said, the final
 /// text) to Downloads as JSON or Markdown.
 #[tauri::command]
-pub fn export_history(format: ExportFormat, state: State<'_, AppState>) -> Result<String, String> {
+pub fn export_history(
+    format: ExportFormat,
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    crate::commands::require_window(&window, &["settings"])?;
     let entries = state.history.list("");
     if entries.is_empty() {
         return Err("There's nothing in the history to export.".into());
@@ -58,7 +63,11 @@ pub fn export_history(format: ExportFormat, state: State<'_, AppState>) -> Resul
 /// vocabulary) to Downloads, for importing on another computer. API keys
 /// aren't in it: they live in the keychain.
 #[tauri::command]
-pub fn export_settings(state: State<'_, AppState>) -> Result<String, String> {
+pub fn export_settings(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    crate::commands::require_window(&window, &["settings"])?;
     let text = format!(
         "# Splashdown settings, exported {}. API keys aren't included.\n\n{}",
         chrono::Local::now().format("%Y-%m-%d"),
@@ -190,9 +199,11 @@ pub fn import_words(text: String, mut settings: Settings) -> Result<WordsImport,
 #[tauri::command]
 pub async fn import_settings(
     text: String,
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     app: AppHandle,
 ) -> Result<Saved, String> {
+    crate::commands::require_window(&window, &["settings"])?;
     let mut settings = parse(&text)?;
     let current = state.settings();
     // Reading iCloud Drive for the iPhone's notes is this computer's to
@@ -205,7 +216,7 @@ pub async fn import_settings(
     settings.general.setup_step = here.setup_step;
     settings.general.setup_choice = here.setup_choice;
     settings.forget_trust();
-    crate::commands::save_settings(settings, state, app).await
+    crate::commands::save_settings(settings, window, state, app).await
 }
 
 #[cfg(test)]

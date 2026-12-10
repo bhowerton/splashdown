@@ -156,6 +156,16 @@ impl Controller {
             }
             _ => Vec::new(),
         };
+        let snippets = crate::replacements::fill_in_with(
+            &engine.context.snippets,
+            &crate::replacements::SnippetContext {
+                now: chrono::Local::now(),
+                clipboard: active.clipboard.as_deref(),
+                app_name: active.focus.as_ref().map(|f| f.app.name.as_str()),
+                user_name: engine.context.user_name.as_deref(),
+                selection: selection.as_deref(),
+            },
+        );
         Some(AudioJob {
             mode,
             speech,
@@ -167,11 +177,7 @@ impl Controller {
                     .clone()
                     .filter(|_| active.preset.clipboard_context),
                 earlier,
-                snippets: crate::replacements::fill_in(
-                    &engine.context.snippets,
-                    chrono::Local::now(),
-                    active.clipboard.as_deref(),
-                ),
+                snippets,
                 ..prompt_context(
                     &engine.context,
                     app_name,
@@ -267,7 +273,7 @@ pub(super) fn project_files(rx: mpsc::Receiver<Option<Arc<Project>>>) -> Option<
 
 /// Project terms added to the vocabulary, at most. The user's own words
 /// come first: speech models only read so much of the hint.
-pub(super) const PROJECT_TERMS: usize = 40;
+pub(super) const PROJECT_TERMS: usize = 50;
 
 /// Names and terms on screen added to the vocabulary, at most.
 pub(super) const SCREEN_TERMS: usize = 30;

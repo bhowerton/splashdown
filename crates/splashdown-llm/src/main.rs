@@ -13,7 +13,7 @@
 use std::io::{BufRead, Write};
 use std::num::NonZeroU32;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use llama_cpp_2::context::LlamaContext;
@@ -52,8 +52,10 @@ const EMBED_BATCH: u32 = 2048;
 /// Most texts in one embedding batch.
 const EMBED_SEQS: u32 = 16;
 
-/// Seconds since start of the last request, for the idle watchdog.
+/// Seconds since start of the last request or reply, for the idle watchdog.
 static LAST_REQUEST: AtomicU64 = AtomicU64::new(0);
+/// Whether a request is currently running; the watchdog never exits mid-work.
+static IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 
 fn main() {
     let mut backend = match LlamaBackend::init() {
@@ -69,8 +71,14 @@ fn main() {
     std::thread::spawn(move || {
         loop {
             std::thread::sleep(Duration::from_secs(15));
-            let idle = started.elapsed().as_secs() - LAST_REQUEST.load(Ordering::Relaxed);
-            if idle >= IDLE_EXIT.as_secs() {
+            if IN_FLIGHT.load(Ordering::Acquire) {
+                continue;
+            }
+            let idle = started
+                .elapsed()
+                .as_secs()
+                .saturating_sub(LAST_REQUEST.load(Ordering::Acquire));
+            if idle >= IDLE_EXIT.as_secs() && !IN_FLIGHT.load(Ordering::Acquire) {
                 std::process::exit(0);
             }
         }
@@ -78,17 +86,22 @@ fn main() {
 
     let mut requests = std::io::stdin().lock().lines().map_while(|line| {
         let line = line.ok()?;
-        LAST_REQUEST.store(started.elapsed().as_secs(), Ordering::Relaxed);
+        IN_FLIGHT.store(true, Ordering::Release);
+        LAST_REQUEST.store(started.elapsed().as_secs(), Ordering::Release);
         Some(serde_json::from_str::<LocalLlmRequest>(&line).map_err(|e| e.to_string()))
     });
     let mut out = std::io::stdout().lock();
-    let mut send = |reply: LocalLlmReply| {
-        // Idle is counted from the last answer, not the last request: a
-        // long one mustn't be taken for idleness part way.
-        LAST_REQUEST.store(started.elapsed().as_secs(), Ordering::Relaxed);
-        let line = serde_json::to_string(&reply).expect("replies serialize");
+    let write_line = |out: &mut std::io::StdoutLock<'_>, reply: &LocalLlmReply| {
+        let line = serde_json::to_string(reply).expect("replies serialize");
         // The app is gone if this fails; the next read ends the loop.
         let _ = writeln!(out, "{line}").and_then(|()| out.flush());
+    };
+    let send = |out: &mut std::io::StdoutLock<'_>, reply: LocalLlmReply| {
+        // Idle is counted from the last answer, not the last request: a
+        // long one mustn't be taken for idleness part way.
+        LAST_REQUEST.store(started.elapsed().as_secs(), Ordering::Release);
+        IN_FLIGHT.store(false, Ordering::Release);
+        write_line(out, &reply);
     };
 
     // One model at a time; a request for another model reloads.
@@ -97,7 +110,7 @@ fn main() {
         let request = match request {
             Ok(r) => r,
             Err(e) => {
-                send(error(format!("bad request: {e}")));
+                send(&mut out, error(format!("bad request: {e}")));
                 next = requests.next();
                 continue;
             }
@@ -107,7 +120,7 @@ fn main() {
         let model = match load(&backend, &path, cpu_only) {
             Ok(m) => m,
             Err(e) => {
-                send(error(e));
+                send(&mut out, error(e));
                 next = requests.next();
                 continue;
             }
@@ -127,11 +140,18 @@ fn main() {
                     }
                 }
                 _ => match ready(&mut session, || Session::new(&backend, &model)) {
-                    Ok(s) => s.handle(&request),
+                    Ok(s) => s.handle(&request, &mut |delta| {
+                        write_line(
+                            &mut out,
+                            &LocalLlmReply::Delta {
+                                text: delta.to_string(),
+                            },
+                        );
+                    }),
                     Err(e) => error(e),
                 },
             };
-            send(reply);
+            send(&mut out, reply);
             match requests.next() {
                 Some(Ok(r)) if r.target() == (&path, cpu_only) => request = r,
                 // Another model, a bad line, or the end of input.
@@ -246,7 +266,11 @@ impl<'m> Session<'m> {
         })
     }
 
-    fn handle(&mut self, request: &LocalLlmRequest) -> LocalLlmReply {
+    fn handle(
+        &mut self,
+        request: &LocalLlmRequest,
+        on_delta: &mut dyn FnMut(&str),
+    ) -> LocalLlmReply {
         match request {
             LocalLlmRequest::Load { .. } | LocalLlmRequest::Embed { .. } => LocalLlmReply::Ok {
                 text: String::new(),
@@ -256,8 +280,9 @@ impl<'m> Session<'m> {
                 user,
                 temperature,
                 max_tokens,
+                stream,
                 ..
-            } => match self.complete(system, user, *temperature, *max_tokens) {
+            } => match self.complete(system, user, *temperature, *max_tokens, *stream, on_delta) {
                 Ok(reply) => reply,
                 Err(e) => {
                     // The cache may be half-updated; start clean next time.
@@ -275,6 +300,8 @@ impl<'m> Session<'m> {
         user: &str,
         temperature: f32,
         max_tokens: u32,
+        stream: bool,
+        on_delta: &mut dyn FnMut(&str),
     ) -> Result<LocalLlmReply, String> {
         let messages = [("system", system), ("user", user)]
             .into_iter()
@@ -384,6 +411,7 @@ impl<'m> Session<'m> {
         };
 
         let mut out = Vec::new();
+        let mut sent_len = 0usize;
         for pos in (tokens.len()..).take(max_new) {
             // `sample` also accepts the token into the sampler's history.
             let token = sampler.sample(&self.ctx, batch.n_tokens() - 1);
@@ -391,6 +419,20 @@ impl<'m> Session<'m> {
                 break;
             }
             out.extend(vocab.token_to_piece(token, false, None));
+            if stream && sent_len < out.len() {
+                // Only emit complete UTF-8 sequences so multi-byte characters
+                // split across BPE tokens never stream replacement characters.
+                let pending = &out[sent_len..];
+                let valid = match std::str::from_utf8(pending) {
+                    Ok(s) => s.len(),
+                    Err(e) => e.valid_up_to(),
+                };
+                if valid > 0 {
+                    let piece = std::str::from_utf8(&pending[..valid]).expect("valid utf-8");
+                    on_delta(piece);
+                    sent_len += valid;
+                }
+            }
             if pos + 1 >= n_ctx {
                 break;
             }

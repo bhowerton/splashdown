@@ -269,6 +269,14 @@ pub fn agent_append(
     if let Some(to) = to {
         let store = existing_store_for(settings.folder.clone()).ok_or_else(|| no_note_at(to))?;
         reachable(settings, &store, to)?;
+    } else if let Some(store) = existing_store_for(settings.folder.clone()) {
+        // Default capture target (Inbox, today's note, or last opened note):
+        // if that note already exists and is hidden from agents (or is a
+        // meeting while meetings are hidden), refuse appending to it.
+        let target = store.target_path(&super::capture::capture_target(settings), Local::now());
+        if store.resolve(&target).is_ok_and(|p| p.is_file()) {
+            reachable(settings, &store, &target)?;
+        }
     }
     let captured = capture(settings, to, text, None)?;
     Ok(format!(

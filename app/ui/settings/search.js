@@ -30,6 +30,7 @@ const SEARCH_SYNONYMS = [
   ["delete", "forget", "clear"],
   ["recording", "audio"],
   ["web", "internet", "online", "look up"],
+  ["sync", "icloud", "dropbox", "onedrive", "google drive", "devices", "computers"],
 ];
 
 /** The tab that was open when a search began, to go back to. */
@@ -50,9 +51,9 @@ function searchIndex() {
   for (const tab of document.querySelectorAll(".tab:not(#tab-search)")) {
     const id = tab.id.slice(4);
     const link = document.querySelector(`.side a[data-tab="${id}"]`);
-    if (!link) continue;
-    const tabName = ownText(link, ".tile, .dot-warn");
-    found.push({ tab: id, el: tab.querySelector("h1"), name: tabName, where: "", about: tab.querySelector(".page-head p")?.textContent ?? "" });
+    const heading = tab.querySelector("h1");
+    const tabName = heading ? ownText(heading) : (link ? ownText(link, ".tile, .dot-warn") : id);
+    found.push({ tab: id, el: heading, name: tabName, where: "", about: tab.querySelector(".page-head p")?.textContent ?? "" });
     const shown = (el) => {
       for (let n = el; n && n !== tab; n = n.parentElement) if (n.hidden) return false;
       return true;
@@ -143,7 +144,10 @@ function runSearch() {
     }
     return;
   }
-  if (!searchFrom) searchFrom = document.querySelector(".side a.on")?.dataset.tab ?? "general";
+  if (!searchFrom) {
+    const visible = [...document.querySelectorAll(".tab:not(#tab-search)")].find((s) => !s.hidden);
+    searchFrom = visible ? visible.id.slice(4) : (document.querySelector(".side a.on")?.dataset.tab ?? "general");
+  }
   const words = typed.split(/\s+/);
   const results = searchIndex()
     .map((item) => ({ item, score: searchScore(item, words) }))
@@ -153,6 +157,7 @@ function runSearch() {
     .map((r) => r.item);
 
   document.querySelectorAll(".tab").forEach((s) => (s.hidden = s !== section));
+  if ($("subtabs")) $("subtabs").hidden = true;
   document.querySelectorAll(".side a[data-tab]").forEach((a) => {
     a.classList.remove("on");
     a.removeAttribute("aria-current");

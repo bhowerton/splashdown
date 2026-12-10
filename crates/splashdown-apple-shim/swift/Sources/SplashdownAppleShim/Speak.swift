@@ -41,6 +41,7 @@ private final class Watcher: NSObject, AVSpeechSynthesizerDelegate, @unchecked S
 }
 
 private let watcher = Watcher()
+private let speakLock = NSLock()
 private let synthesizer: AVSpeechSynthesizer = {
     let synthesizer = AVSpeechSynthesizer()
     synthesizer.delegate = watcher
@@ -105,6 +106,8 @@ public func splashdown_speak(
     let usual = AVSpeechUtteranceDefaultSpeechRate
     let rate = speed >= 1 ? usual + Float(speed - 1) * 0.25 : usual * Float(speed)
     utterance.rate = min(max(rate, AVSpeechUtteranceMinimumSpeechRate), AVSpeechUtteranceMaximumSpeechRate)
+    speakLock.lock()
+    defer { speakLock.unlock() }
     synthesizer.stopSpeaking(at: .immediate)
     watcher.started(utterance)
     synthesizer.speak(utterance)
@@ -113,6 +116,8 @@ public func splashdown_speak(
 /// Stops reading at once.
 @_cdecl("splashdown_speak_stop")
 public func splashdown_speak_stop() {
+    speakLock.lock()
+    defer { speakLock.unlock() }
     watcher.started(nil)
     synthesizer.stopSpeaking(at: .immediate)
 }

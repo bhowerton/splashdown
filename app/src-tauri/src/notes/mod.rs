@@ -392,7 +392,10 @@ pub fn notes_restore(path: String, at: u64, state: State<'_, AppState>) -> Resul
 pub fn notes_reveal(path: Option<String>, state: State<'_, AppState>) -> Result<(), String> {
     let store = store(&state)?.0;
     let target = match path {
-        Some(p) => store.root().join(p),
+        Some(p) => store
+            .resolve(&p)
+            .or_else(|_| store.folder_path(&p))
+            .map_err(|e| e.to_string())?,
         None => store.root().to_path_buf(),
     };
     splashdown_platform::reveal_in_file_manager(&target).map_err(|e| e.to_string())

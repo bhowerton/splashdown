@@ -26,7 +26,7 @@ pub(crate) fn command_for(path: &str, args: &[String]) -> Result<Command, String
         #[cfg(not(windows))]
         "sh" | "command" if !executable(path) => {
             let mut c = Command::new("/bin/sh");
-            c.arg(path);
+            c.arg("--").arg(path);
             c
         }
         #[cfg(windows)]
@@ -37,10 +37,10 @@ pub(crate) fn command_for(path: &str, args: &[String]) -> Result<Command, String
         }
         #[cfg(windows)]
         "bat" | "cmd" => {
-            if args
-                .iter()
-                .any(|a| a.contains(['&', '|', '<', '>', '^', '%', '"', '!']))
-            {
+            const UNSAFE_CMD: [char; 13] = [
+                '&', '|', '<', '>', '^', '%', '"', '!', '(', ')', '\r', '\n', '\0',
+            ];
+            if path.contains(UNSAFE_CMD) || args.iter().any(|a| a.contains(UNSAFE_CMD)) {
                 return Err("The text has characters a batch file can't take safely".into());
             }
             let mut c = Command::new("cmd.exe");
@@ -212,11 +212,20 @@ impl Reading {
             let bytes = bytes.clone();
             std::thread::spawn(move || {
                 let _end = end;
+                const MAX_PIPE_BYTES: usize = 2 * 1024 * 1024;
                 let mut piece = [0u8; 8192];
                 loop {
                     match pipe.read(&mut piece) {
                         Ok(0) => break,
-                        Ok(n) => bytes.locked().extend_from_slice(&piece[..n]),
+                        Ok(n) => {
+                            // Keep draining the pipe so the child never blocks,
+                            // while capping memory use for noisy scripts.
+                            let mut buf = bytes.locked();
+                            if buf.len() < MAX_PIPE_BYTES {
+                                let take = (MAX_PIPE_BYTES - buf.len()).min(n);
+                                buf.extend_from_slice(&piece[..take]);
+                            }
+                        }
                         Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
                         Err(_) => break,
                     }

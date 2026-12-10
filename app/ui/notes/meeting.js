@@ -69,9 +69,15 @@ function seconds(stamp) {
   return stamp.split(":").reduce((total, n) => total * 60 + Number(n), 0);
 }
 
+let cachedTurnsText = null;
+let cachedTurns = [];
+let cachedOthers = [];
+
 /** The transcript's turns: `**[0:04] Them:** Hi` (a meeting) or
- *  `**[0:04]** Hi` (a file), and the lines between them. */
+ *  `**[0:04]** Hi` (a file), and the lines between them. Cached by `text`
+ *  so `whoClass` and `timeupdate` don't re-parse the whole note repeatedly. */
 function turnsOf(text) {
+  if (text === cachedTurnsText) return cachedTurns;
   const turns = [];
   for (const line of text.split("\n")) {
     if (!line.trim() || /^\[Recording\]\(/.test(line) || /^#/.test(line)) continue;
@@ -85,6 +91,9 @@ function turnsOf(text) {
       else turns[turns.length - 1].text += `\n${line}`;
     }
   }
+  cachedTurnsText = text;
+  cachedTurns = turns;
+  cachedOthers = [...new Set(turns.map((t) => t.who).filter((w) => w && w !== "You" && w !== "Them"))];
   return turns;
 }
 
@@ -156,8 +165,8 @@ function renderTurns(list, turns, { live = false, recording = false } = {}) {
 function whoClass(who) {
   if (who === "You") return "you";
   if (who === "Them") return "them";
-  const others = [...new Set(turnsOf(body).map((t) => t.who).filter((w) => w && w !== "You" && w !== "Them"))];
-  return `other${Math.max(0, others.indexOf(who)) % 4}`;
+  turnsOf(body);
+  return `other${Math.max(0, cachedOthers.indexOf(who)) % 4}`;
 }
 
 /** The people a meeting's note says were invited ("With Dana, Sam."). */
@@ -191,7 +200,7 @@ function renameSpeaker(who, name) {
   if (!name || name === who) return;
   const esc = who.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const turn = new RegExp(`^(\\*\\*\\[[\\d:]+\\] )${esc}(:\\*\\*)`, "gm");
-  const m = parseMeeting(body.replace(turn, `$1${name}$2`));
+  const m = parseMeeting(body.replace(turn, (_, a, b) => a + name + b));
   // "(Speaker 2)" after an action item names them too.
   const summary = m.parts.find((p) => p.key === "summary");
   if (summary) summary.text = summary.text.split(`(${who})`).join(`(${name})`);

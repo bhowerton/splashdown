@@ -54,6 +54,7 @@ mod spend;
 mod state;
 mod stream_typing;
 mod style;
+mod sync;
 mod tray;
 mod triggers;
 mod ui;
@@ -76,12 +77,19 @@ fn main() {
         return;
     }
     // Before logging starts, so the old logs folder can still move.
-    let moved = Paths::resolve()
-        .map(|p| p.migrate_legacy())
+    let paths = Paths::resolve();
+    let moved = paths
+        .as_ref()
+        .map(Paths::migrate_legacy)
         .unwrap_or_default();
     init_logging();
     for to in moved {
-        tracing::info!("moved files from the app's former name to {}", to.display());
+        tracing::info!("moved existing app files to {}", to.display());
+    }
+    if let Some(paths) = paths
+        && std::fs::create_dir_all(&paths.models_dir).is_ok()
+    {
+        splashdown_platform::exclude_from_backup(&paths.models_dir);
     }
     let keys = splashdown_config::migrate_legacy_keys();
     if keys > 0 {
@@ -101,7 +109,7 @@ fn main() {
             notes::media::SCHEME,
             |ctx, request, responder| {
                 let app = ctx.app_handle().clone();
-                std::thread::spawn(move || {
+                tauri::async_runtime::spawn_blocking(move || {
                     responder.respond(notes::media::serve(&app, &request));
                 });
             },
@@ -151,6 +159,13 @@ fn main() {
             style::style_profiles,
             style::style_set_profile,
             style::style_forget,
+            sync::sync_status,
+            sync::sync_inspect,
+            sync::sync_enable,
+            sync::sync_disable,
+            sync::sync_run_now,
+            sync::sync_pick_folder,
+            sync::sync_open_folder,
             commands::pause_hotkeys,
             commands::preview_sound,
             commands::list_microphones,
@@ -315,6 +330,7 @@ fn main() {
             notes::watch_front_app(app.handle());
             notes::watch::watch_folders(app.handle());
             shared_words::watch(app.handle());
+            sync::watch(app.handle());
             notes::phone::watch_phone(app.handle());
             hooks::schedule::watch(app.handle());
             hooks::calendar::watch(app.handle());

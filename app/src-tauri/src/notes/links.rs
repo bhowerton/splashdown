@@ -147,6 +147,8 @@ pub(super) static CANCEL: AtomicBool = AtomicBool::new(false);
 
 /// yt-dlp while it runs, for Stop to end it.
 pub(super) static DOWNLOADER: Mutex<Option<std::process::Child>> = Mutex::new(None);
+/// Serializes yt-dlp runs so concurrent URL requests never clobber `DOWNLOADER`.
+static YT_DLP_LOCK: Mutex<()> = Mutex::new(());
 
 pub(super) const STOPPED: &str = "Download stopped.";
 
@@ -259,6 +261,7 @@ pub(super) async fn download_file(url: &str, dir: &Path) -> Result<Item, String>
         link: Some(Link {
             url: url.to_string(),
             title,
+            temp_dir: dir.to_path_buf(),
         }),
         again: None,
         watched: None,
@@ -309,8 +312,9 @@ pub(super) fn download_page(
     let output = run_stoppable(command)?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let mut lines = stdout.lines().filter(|l| !l.trim().is_empty());
-    // The title is printed before the download, the file's path after.
-    let (title, path) = match (lines.next(), lines.next()) {
+    // The title is printed before the download, the file's path after; taking
+    // the last non-empty line for the path tolerates multi-line titles.
+    let (title, raw_path) = match (lines.next(), lines.next_back()) {
         (Some(title), Some(path)) => (title.trim(), PathBuf::from(path.trim())),
         _ => {
             let err = String::from_utf8_lossy(&output.stderr);
@@ -318,7 +322,14 @@ pub(super) fn download_page(
             return Err(yt_dlp_error(&err));
         }
     };
-    if !output.status.success() || !path.exists() {
+    if !output.status.success() {
+        return Err("yt-dlp couldn't get it.".into());
+    }
+    // Never trust yt-dlp stdout to point outside the temp folder we created.
+    let canonical_dir = std::fs::canonicalize(dir).map_err(|_| "yt-dlp couldn't get it.")?;
+    let path = std::fs::canonicalize(&raw_path).map_err(|_| "yt-dlp couldn't get it.")?;
+    if !path.starts_with(&canonical_dir) || !path.is_file() {
+        tracing::warn!("yt-dlp returned a path outside its download folder");
         return Err("yt-dlp couldn't get it.".into());
     }
     Ok(Item {
@@ -326,6 +337,7 @@ pub(super) fn download_page(
         link: Some(Link {
             url: url.to_string(),
             title: Some(title.to_string()).filter(|t| !t.is_empty()),
+            temp_dir: dir.to_path_buf(),
         }),
         again: None,
         watched: None,
@@ -356,6 +368,10 @@ pub(super) fn yt_dlp_error(stderr: &str) -> String {
 pub(super) fn run_stoppable(
     mut command: std::process::Command,
 ) -> Result<std::process::Output, String> {
+    let _serial = YT_DLP_LOCK.locked();
+    if CANCEL.load(Ordering::Relaxed) {
+        return Err(STOPPED.into());
+    }
     // yt-dlp is a console program: no console window on Windows.
     #[cfg(windows)]
     {

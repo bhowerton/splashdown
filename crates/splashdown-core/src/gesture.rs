@@ -256,6 +256,9 @@ pub struct Recognizer {
     draft: PhysicalKey,
     /// We swallowed the draft key's key-down: its repeats and key-up too.
     swallow_draft: bool,
+    /// Bitmask of digit keys (`1..=9`) whose key-down we swallowed, so their
+    /// key-ups are swallowed even if Dictation is released first.
+    swallow_digits: u16,
     timing: Timing,
     state: State,
     /// We swallowed an Esc key-down, so swallow its key-up too.
@@ -292,6 +295,7 @@ impl Recognizer {
             swallow_translate: false,
             draft: PhysicalKey::Other,
             swallow_draft: false,
+            swallow_digits: 0,
             timing,
             state: State::Idle,
             swallow_escape_up: false,
@@ -495,15 +499,31 @@ impl Recognizer {
         let is_dictation = ev.key == self.dictation;
         let is_instruction = ev.key == self.instruction;
 
+        // If a key-up was dropped while recording (e.g. macOS Secure Input or
+        // a focus change), clear stale swallow flags once we're back in Idle
+        // and a fresh key-down arrives so normal typing is never eaten.
+        if ev.down && matches!(self.state, State::Idle) {
+            self.swallow_hands_free = false;
+            self.swallow_capture = false;
+            self.swallow_ask = false;
+            self.swallow_compose = false;
+            self.swallow_translate = false;
+            self.swallow_draft = false;
+            self.swallow_digits = 0;
+        }
+
         // The hands-free key while holding the dictation key: let go and
         // carry on. Swallowed, with its repeats and key-up, so nothing is
-        // typed.
+        // typed. A quick chord such as Right Ctrl+H (Find & Replace / history
+        // on Windows) passes through.
         if ev.key == self.hands_free && ev.key != PhysicalKey::Other {
             if self.swallow_hands_free {
                 self.swallow_hands_free = ev.down;
                 return (true, None);
             }
-            if let (State::Pressed { marked, .. }, true) = (self.state, ev.down) {
+            if let (State::Pressed { since, marked }, true) = (self.state, ev.down)
+                && self.letter_is_gesture(since, now)
+            {
                 self.state = State::HandsFree {
                     marked,
                     ignore_up: false,
@@ -618,10 +638,24 @@ impl Recognizer {
         }
 
         // Number keys while holding the dictation key pick a preset; they're
-        // swallowed (key-down and key-up) so nothing gets typed.
-        if let (State::Pressed { .. }, PhysicalKey::Digit(n)) = (self.state, ev.key) {
-            let action = (ev.down && (1..=9).contains(&n)).then_some(Action::SelectPreset(n));
-            return (true, action);
+        // swallowed (key-down and key-up) so nothing gets typed. A quick chord
+        // such as Right Ctrl+1..9 (browser tab switch on Windows) passes through.
+        if let PhysicalKey::Digit(n) = ev.key
+            && (1..=9).contains(&n)
+        {
+            let bit = 1u16 << n;
+            if self.swallow_digits & bit != 0 {
+                if !ev.down {
+                    self.swallow_digits &= !bit;
+                }
+                return (true, None);
+            }
+            if let (State::Pressed { since, .. }, true) = (self.state, ev.down)
+                && self.letter_is_gesture(since, now)
+            {
+                self.swallow_digits |= bit;
+                return (true, Some(Action::SelectPreset(n)));
+            }
         }
 
         let action = match (self.state, ev.down) {
@@ -875,6 +909,9 @@ mod tests {
         c.r = Recognizer::new(DICT, RightShift, Timing::default())
             .with_hands_free(Letter('h'), false);
         assert_eq!(c.at(0).down(DICT), Some(Action::Start));
+        // Past the chord-guard window so Right Ctrl+H on Windows isn't taken
+        // for a quick shortcut chord.
+        c.at(400);
         // H while holding: hands-free, and swallowed (down, repeat, up).
         assert_eq!(
             c.r.on_event(KeyEvent::down(Letter('h')), c.now),
@@ -1343,6 +1380,9 @@ mod tests {
     fn digits_while_holding_select_presets() {
         let mut c = Clock::new();
         c.at(0).down(DICT);
+        // Past the chord-guard window so Right Ctrl+2 on Windows isn't taken
+        // for a quick browser-tab shortcut.
+        c.at(400);
         let (swallow, action) = c.r.on_event(KeyEvent::down(Digit(2)), c.now);
         assert!(swallow);
         assert_eq!(action, Some(Action::SelectPreset(2)));

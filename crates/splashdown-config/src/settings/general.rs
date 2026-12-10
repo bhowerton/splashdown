@@ -92,6 +92,10 @@ pub struct GeneralSettings {
     /// The microphone to use when `microphone` isn't connected, before
     /// falling back to automatic.
     pub microphone_backup: Option<String>,
+    /// Keep the microphone stream warm in standby with a short pre-roll so
+    /// dictation starts immediately without clipping the first syllable.
+    /// Opt-in (unset means off) because the OS microphone indicator stays on.
+    pub warm_mic: Option<bool>,
     /// Limits on what cloud providers may cost.
     pub budget: Budget,
     /// Look for a new release on launch and once a day. Unset means on.
@@ -213,6 +217,10 @@ impl GeneralSettings {
 
     pub fn noise_reduction(&self) -> bool {
         self.noise_reduction.unwrap_or(false)
+    }
+
+    pub fn warm_mic(&self) -> bool {
+        self.warm_mic.unwrap_or(false)
     }
 
     /// How long history entries are kept, in days (`None`: until the

@@ -96,14 +96,12 @@ pub(super) struct Again {
     pub(super) model: Option<String>,
 }
 
-/// A downloaded link is deleted, with the folder it was downloaded into,
+/// A downloaded link is deleted, with the temp folder created for it,
 /// once it's transcribed, or dropped from the queue by Stop.
 impl Drop for Item {
     fn drop(&mut self) {
-        if self.link.is_some()
-            && let Some(dir) = self.path.parent()
-        {
-            let _ = std::fs::remove_dir_all(dir);
+        if let Some(link) = &self.link {
+            let _ = std::fs::remove_dir_all(&link.temp_dir);
         }
     }
 }
@@ -112,6 +110,8 @@ pub(super) struct Link {
     pub(super) url: String,
     /// The page's title, when the downloader reports one.
     pub(super) title: Option<String>,
+    /// The temporary directory created for this download, removed on Drop.
+    pub(super) temp_dir: PathBuf,
 }
 
 #[derive(Default)]

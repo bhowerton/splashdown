@@ -430,12 +430,19 @@ pub(super) fn record(
             Some(them) => them.take(),
             None => vec![0.0; mine.len()],
         };
-        let _ = step.push(&mine, &theirs);
+        let (tail_mine, tail_theirs) = step.push(&mine, &theirs);
+        if !tail_mine.is_empty() {
+            write_stereo(&mut raw, &tail_mine, &tail_theirs);
+            recorded += tail_mine.len();
+            let _ = tx.send((tail_mine, tail_theirs));
+        }
         let (mine, theirs) = step.rest();
-        write_stereo(&mut raw, &mine, &theirs);
+        if !mine.is_empty() {
+            write_stereo(&mut raw, &mine, &theirs);
+            recorded += mine.len();
+            let _ = tx.send((mine, theirs));
+        }
         let _ = raw.flush();
-        recorded += mine.len();
-        let _ = tx.send((mine, theirs));
         drop(tx);
         status.finishing = true;
         status.warning = None;

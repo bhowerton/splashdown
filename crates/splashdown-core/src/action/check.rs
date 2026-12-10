@@ -22,13 +22,71 @@ pub fn fold(text: &str) -> String {
 }
 
 /// Whether `text` names `value`: all of it, or one of its words of three
-/// or more letters (any word in scripts written without spaces).
+/// or more letters (any word in scripts written without spaces). ASCII words
+/// require word boundaries so e.g. `"mail"` does not match inside `"email"`.
 pub(super) fn mentions(text: &str, value: &str) -> bool {
-    text.contains(value)
+    let contains_term = |term: &str| {
+        if term.is_empty() {
+            return false;
+        }
+        if term.is_ascii() {
+            contains_ascii_word(text, term)
+        } else {
+            text.contains(term)
+        }
+    };
+    contains_term(value)
         || value
             .split(|c: char| !c.is_alphanumeric())
             .filter(|w| w.chars().count() >= 3 || !w.is_ascii())
-            .any(|w| text.contains(w))
+            .any(contains_term)
+}
+
+fn contains_ascii_word(haystack: &str, needle: &str) -> bool {
+    let mut start = 0;
+    while let Some(pos) = haystack[start..].find(needle) {
+        let abs = start + pos;
+        let end = abs + needle.len();
+        let before_ok = haystack[..abs]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !c.is_alphanumeric());
+        let after_ok = haystack[end..]
+            .chars()
+            .next()
+            .is_none_or(|c| !c.is_alphanumeric());
+        if before_ok && after_ok {
+            return true;
+        }
+        start = abs + 1;
+    }
+    false
+}
+
+/// Only allows `http://`, `https://`, or a bare site/domain (no `file:`,
+/// `javascript:`, `ssh:`, `shortcuts:`, etc.).
+pub(super) fn is_safe_website(site: &str) -> bool {
+    let s = site.trim();
+    if s.is_empty() || s.chars().any(char::is_control) {
+        return false;
+    }
+    if let Some((scheme, rest)) = s.split_once("://") {
+        return (scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http"))
+            && !rest.is_empty();
+    }
+    if let Some((before, after)) = s.split_once(':') {
+        // Allow `host:port` (all digits up to `/` or end), reject `scheme:...`.
+        let port = after.split('/').next().unwrap_or("");
+        if !before.is_empty()
+            && before
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+            && !(port.chars().all(|c| c.is_ascii_digit()) && !port.is_empty())
+        {
+            return false;
+        }
+    }
+    true
 }
 
 /// Which of `names` (installed apps) `query` means: the same name, all of

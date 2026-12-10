@@ -4,7 +4,98 @@
 // Snippets: spoken trigger phrases that insert saved text, saved straight
 // into settings.snippets on every change.
 
+const SNIPPET_TOKENS = [
+  { token: "{date}", label: "{date}", title: "Today's date (e.g. October 30, 2026)" },
+  { token: "{iso-date}", label: "{iso-date}", title: "ISO date (e.g. 2026-10-30)" },
+  { token: "{time}", label: "{time}", title: "Current time (12-hour)" },
+  { token: "{time-24}", label: "{time-24}", title: "Current time (24-hour)" },
+  { token: "{day}", label: "{day}", title: "Day of the week" },
+  { token: "{clipboard}", label: "{clipboard}", title: "Current clipboard text" },
+  { token: "{app}", label: "{app}", title: "Active app name" },
+  { token: "{user}", label: "{user}", title: "Your name (from above)" },
+];
+
+let lastSnippetTextarea = null;
+
+/** Preview of a snippet's fill-in tokens, or empty if it uses none. */
+function previewSnippet(text) {
+  if (!text || !text.includes("{")) return "";
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  const isoDate = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  const time24 = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  const vals = {
+    date: now.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }),
+    "iso-date": isoDate,
+    day: now.toLocaleDateString("en-US", { weekday: "long" }),
+    month: now.toLocaleDateString("en-US", { month: "long" }),
+    year: String(now.getFullYear()),
+    time: now.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }),
+    "time-24": time24,
+    datetime: `${isoDate} ${time24}`,
+    clipboard: "[clipboard]",
+    app: "Slack",
+    user: state?.settings?.general?.user_name?.trim() || "[your name]",
+    selected: "[selected text]",
+  };
+  let out = text;
+  let changed = false;
+  for (const [k, v] of Object.entries(vals)) {
+    const double = `{{${k}}}`;
+    const single = `{${k}}`;
+    if (out.includes(double) || out.includes(single)) {
+      out = out.replaceAll(double, v).replaceAll(single, v);
+      changed = true;
+    }
+  }
+  return changed ? out : "";
+}
+
+function renderSnippetTokens() {
+  const host = $("snippet-tokens");
+  if (!host || host.childElementCount > 0) return;
+  const label = document.createElement("span");
+  label.className = "snippet-tokens-lbl";
+  label.textContent = "Insert fill-in:";
+  host.append(label);
+  for (const item of SNIPPET_TOKENS) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "token-chip";
+    b.textContent = item.label;
+    b.title = item.title;
+    // Prevent stealing focus before we check which textarea was active.
+    b.onmousedown = (e) => e.preventDefault();
+    b.onclick = () => insertSnippetToken(item.token);
+    host.append(b);
+  }
+}
+
+function insertSnippetToken(token) {
+  let target = lastSnippetTextarea && lastSnippetTextarea.isConnected ? lastSnippetTextarea : null;
+  if (!target) {
+    const all = $("snippets").querySelectorAll("textarea");
+    target = all[all.length - 1] ?? null;
+  }
+  if (!target) {
+    state.settings.snippets.push({ trigger: "", text: token });
+    renderSnippets();
+    const last = $("snippets").querySelector(".snippet:last-child textarea");
+    last?.focus();
+    return;
+  }
+  const start = target.selectionStart ?? target.value.length;
+  const end = target.selectionEnd ?? target.value.length;
+  target.value = target.value.slice(0, start) + token + target.value.slice(end);
+  const pos = start + token.length;
+  target.focus();
+  target.setSelectionRange(pos, pos);
+  target.dispatchEvent(new Event("input"));
+  target.dispatchEvent(new Event("change"));
+}
+
 function renderSnippets() {
+  renderSnippetTokens();
   const host = $("snippets");
   // Don't rebuild while the user is typing in it.
   if (typingIn(host)) return;
@@ -17,11 +108,24 @@ function renderSnippets() {
       trigger.setAttribute("aria-label", "Snippet trigger phrase");
       trigger.placeholder = "Trigger, e.g. my address";
       trigger.value = sn.trigger;
+      const textWrap = document.createElement("div");
+      textWrap.className = "snippet-body";
       const text = document.createElement("textarea");
       text.rows = 1;
       text.setAttribute("aria-label", "Snippet text to insert");
       text.placeholder = "Text to insert";
       text.value = sn.text;
+      const preview = document.createElement("small");
+      preview.className = "snippet-preview";
+      const updatePreview = () => {
+        const p = previewSnippet(text.value);
+        preview.hidden = !p;
+        preview.textContent = p ? `→ ${p}` : "";
+      };
+      updatePreview();
+      text.onfocus = () => (lastSnippetTextarea = text);
+      text.oninput = updatePreview;
+      textWrap.append(text, preview);
       const commit = () => saveSnippets((list) => (list[i] = { trigger: trigger.value.trim(), text: text.value }));
       trigger.onchange = commit;
       text.onchange = commit;
@@ -34,7 +138,7 @@ function renderSnippets() {
       const wrap = document.createElement("div");
       wrap.className = "rule";
       wrap.append(x);
-      row.append(trigger, text, wrap);
+      row.append(trigger, textWrap, wrap);
       return row;
     })
   );

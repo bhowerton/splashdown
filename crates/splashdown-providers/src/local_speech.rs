@@ -70,6 +70,7 @@ struct Loaded {
     cpu: bool,
     loaded: Mutex<Option<Model>>,
     last_used: Mutex<Instant>,
+    warming: AtomicBool,
 }
 
 /// Speech models being loaded right now, for Settings.
@@ -103,17 +104,21 @@ impl Loaded {
         }
     }
 
+    fn touch(&self) {
+        *self.last_used.locked() = Instant::now();
+    }
+
     fn unload_if_idle(&self) {
+        // Check `last_used` *after* acquiring `self.loaded` so a concurrent
+        // load can't be evicted right after it finishes.
+        let mut loaded = self.loaded.locked();
         let idle = self.last_used.locked().elapsed();
-        if idle >= UNLOAD_AFTER {
-            let mut loaded = self.loaded.locked();
-            if loaded.take().is_some() {
-                tracing::debug!(
-                    "unloaded {} after {} min unused",
-                    self.path.display(),
-                    idle.as_secs() / 60
-                );
-            }
+        if idle >= UNLOAD_AFTER && loaded.take().is_some() {
+            tracing::debug!(
+                "unloaded {} after {} min unused",
+                self.path.display(),
+                idle.as_secs() / 60
+            );
         }
     }
 }
@@ -246,6 +251,7 @@ fn shared(path: &Path, cpu: bool) -> Arc<Loaded> {
         cpu,
         loaded: Mutex::new(None),
         last_used: Mutex::new(Instant::now()),
+        warming: AtomicBool::new(false),
     });
     watch_idle(Arc::downgrade(&loaded));
     models.push((path.to_path_buf(), cpu, Arc::downgrade(&loaded)));
@@ -328,9 +334,20 @@ impl SpeechToText for LocalSpeech {
     }
 
     fn warm_up(&self) {
+        if self.model.is_loaded()
+            || self
+                .model
+                .warming
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_err()
+        {
+            return;
+        }
         let model = self.model.clone();
         std::thread::spawn(move || {
-            if let Err(e) = model.model() {
+            let result = model.model();
+            model.warming.store(false, Ordering::Release);
+            if let Err(e) = result {
                 tracing::warn!("{e}");
             }
         });
@@ -452,6 +469,9 @@ struct LocalStream {
     /// gave up), so the thread stops and frees the model instead of
     /// working through audio still queued.
     abandoned: Arc<AtomicBool>,
+    /// Closed/signaled once `loaded.model()` has finished, so first-load
+    /// shader compilation doesn't eat into `FINISH_TIMEOUT`.
+    ready: Receiver<()>,
 }
 
 impl LocalStream {
@@ -459,27 +479,34 @@ impl LocalStream {
     /// channel.
     fn start(loaded: Arc<Loaded>, english_only: bool, hints: SttHints) -> Self {
         let (tx, rx) = mpsc::channel();
+        let (ready_tx, ready) = mpsc::channel();
         let partial = Arc::new(Mutex::new(None));
         let abandoned = Arc::new(AtomicBool::new(false));
         let (shared, stop) = (partial.clone(), abandoned.clone());
         let _ = std::thread::Builder::new()
             .name("speech-stream".into())
-            .spawn(move || match loaded.model() {
-                Ok(model) => {
-                    let options = run_options(&model, english_only, &hints);
-                    run_stream(&model, &options, &rx, &shared, &stop);
+            .spawn(move || {
+                let model = loaded.model();
+                let _ = ready_tx.send(());
+                match model {
+                    Ok(model) => {
+                        let options = run_options(&model, english_only, &hints);
+                        run_stream(&loaded, &model, &options, &rx, &shared, &stop);
+                    }
+                    Err(e) => fail(&rx, e),
                 }
-                Err(e) => fail(&rx, e),
             });
         Self {
             tx,
             partial,
             abandoned,
+            ready,
         }
     }
 }
 
 fn run_stream(
+    loaded: &Loaded,
     model: &Model,
     options: &RunOptions,
     rx: &Receiver<Feed>,
@@ -502,6 +529,7 @@ fn run_stream(
     };
     let mut failed = None;
     while let Ok(msg) = rx.recv() {
+        loaded.touch();
         if abandoned.load(Ordering::Relaxed) {
             // Dropping the stream frees the model for others.
             return;
@@ -561,6 +589,17 @@ impl SpeechStream for LocalStream {
         self.tx
             .send(Feed::Finish(reply))
             .map_err(|_| ProviderError::Unavailable("the stream stopped".into()))?;
+        // Wait for initial model load / GPU shader compilation before starting
+        // the shorter finalization countdown.
+        const LOAD_TIMEOUT: Duration = Duration::from_secs(60);
+        if matches!(
+            self.ready.recv_timeout(LOAD_TIMEOUT),
+            Err(RecvTimeoutError::Timeout)
+        ) {
+            return Err(ProviderError::Unavailable(
+                "the speech model didn't finish loading in time".into(),
+            ));
+        }
         match rx.recv_timeout(FINISH_TIMEOUT) {
             Ok(result) => result,
             Err(RecvTimeoutError::Timeout) => Err(ProviderError::Unavailable(
@@ -590,19 +629,108 @@ fn echoes_hints(text: &str, hints: &str) -> bool {
 }
 
 /// Whisper marks silence and noise with bracketed tags like `[BLANK_AUDIO]`
-/// or `(music)`; those aren't speech.
+/// or `(music)`; those aren't speech. Legitimate parentheticals like
+/// `(555) 123-4567` or `(Eastern)` and unmatched delimiters are kept.
 fn clean_whisper_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    let mut depth = 0;
-    for c in text.chars() {
-        match c {
-            '[' | '(' => depth += 1,
-            ']' | ')' if depth > 0 => depth -= 1,
-            _ if depth == 0 => out.push(c),
-            _ => {}
+    let mut rest = text;
+    while let Some(at) = rest.find(['[', '(']) {
+        out.push_str(&rest[..at]);
+        let open = rest.as_bytes()[at] as char;
+        let close = if open == '[' { ']' } else { ')' };
+        let after = &rest[at + 1..];
+        if let Some(end) = after.find(close) {
+            let inner = &after[..end];
+            // Only treat as a Whisper artifact if it contains no nested open
+            // delimiter and matches a known non-speech tag.
+            if !inner.contains(open) && is_whisper_artifact(open, inner) {
+                rest = &after[end + 1..];
+                continue;
+            }
         }
+        out.push(open);
+        rest = after;
     }
+    out.push_str(rest);
     out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Whether the text inside `[...]` or `(...)` is a Whisper non-speech stage
+/// marker (e.g. `[BLANK_AUDIO]`, `(music)`, `(applause)`) rather than speech.
+fn is_whisper_artifact(open: char, inner: &str) -> bool {
+    let trimmed = inner.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if trimmed.starts_with('*') || trimmed.contains('♪') {
+        return true;
+    }
+    // Bracketed ALL_CAPS tokens with an underscore, like `[BLANK_AUDIO]`.
+    if open == '['
+        && trimmed.contains('_')
+        && trimmed
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b == b'_' || b == b' ')
+    {
+        return true;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    const TAGS: &[&str] = &[
+        "blank_audio",
+        "blank audio",
+        "no_speech",
+        "no speech",
+        "silence",
+        "inaudible",
+        "unintelligible",
+        "music",
+        "music playing",
+        "upbeat music",
+        "soft music",
+        "dramatic music",
+        "applause",
+        "laughter",
+        "laughing",
+        "chuckles",
+        "giggles",
+        "sigh",
+        "sighs",
+        "sighing",
+        "cough",
+        "coughs",
+        "coughing",
+        "sneeze",
+        "snoring",
+        "clears throat",
+        "throat clearing",
+        "breathing",
+        "panting",
+        "gasp",
+        "groan",
+        "humming",
+        "whistling",
+        "footsteps",
+        "bell",
+        "beep",
+        "beeping",
+        "click",
+        "clicking",
+        "typing",
+        "static",
+        "noise",
+        "background noise",
+        "sound",
+        "cheering",
+        "clapping",
+        "crying",
+        "sobbing",
+        "screaming",
+        "mumbling",
+        "whispering",
+        "foreign language",
+        "speaking foreign language",
+    ];
+    TAGS.contains(&lower.as_str())
 }
 
 #[cfg(test)]
@@ -832,6 +960,15 @@ mod tests {
         assert_eq!(
             clean_whisper_text(" Hello there. (music) How are you?"),
             "Hello there. How are you?"
+        );
+        // Legitimate parentheticals and unmatched brackets stay intact.
+        assert_eq!(
+            clean_whisper_text("Call (555) 123-4567 at 3 PM (Eastern)."),
+            "Call (555) 123-4567 at 3 PM (Eastern)."
+        );
+        assert_eq!(
+            clean_whisper_text("Sorry :( I'll be late"),
+            "Sorry :( I'll be late"
         );
     }
 

@@ -13,10 +13,15 @@ let package = Package(
         .target(
             name: "SplashdownAppleShim",
             swiftSettings: [
-                // FoundationModels only exists on macOS 26+. Don't let the
-                // compiler record a hard dependency on it; build.rs weak-
-                // links it so the app still launches on older systems.
-                .unsafeFlags(["-Xfrontend", "-disable-autolink-framework", "-Xfrontend", "FoundationModels"]),
+                // FoundationModels (macOS 26+), AppIntents (macOS 13+), and
+                // ScreenCaptureKit (macOS 12.3+) don't exist on macOS 12.0.
+                // Don't let Swift emit strong autolink entries; .cargo/config.toml
+                // weak-links them so the app still launches on macOS 12.
+                .unsafeFlags([
+                    "-Xfrontend", "-disable-autolink-framework", "-Xfrontend", "FoundationModels",
+                    "-Xfrontend", "-disable-autolink-framework", "-Xfrontend", "AppIntents",
+                    "-Xfrontend", "-disable-autolink-framework", "-Xfrontend", "ScreenCaptureKit",
+                ]),
             ]
         ),
     ]
