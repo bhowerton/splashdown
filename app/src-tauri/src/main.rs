@@ -54,6 +54,7 @@ mod spend;
 mod state;
 mod stream_typing;
 mod style;
+mod sync;
 mod tray;
 mod triggers;
 mod ui;
@@ -158,6 +159,13 @@ fn main() {
             style::style_profiles,
             style::style_set_profile,
             style::style_forget,
+            sync::sync_status,
+            sync::sync_inspect,
+            sync::sync_enable,
+            sync::sync_disable,
+            sync::sync_run_now,
+            sync::sync_pick_folder,
+            sync::sync_open_folder,
             commands::pause_hotkeys,
             commands::preview_sound,
             commands::list_microphones,
@@ -322,6 +330,7 @@ fn main() {
             notes::watch_front_app(app.handle());
             notes::watch::watch_folders(app.handle());
             shared_words::watch(app.handle());
+            sync::watch(app.handle());
             notes::phone::watch_phone(app.handle());
             hooks::schedule::watch(app.handle());
             hooks::calendar::watch(app.handle());

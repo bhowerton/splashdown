@@ -66,6 +66,9 @@ pub async fn save_settings(
         // The notes folder is changed from the Notes window, so a Settings
         // window opened earlier mustn't put the old one back.
         settings.notes.folder = current.notes.folder.clone();
+        // Sync folder and device id are managed by the sync commands.
+        settings.sync.folder = current.sync.folder.clone();
+        settings.sync.device_id = current.sync.device_id.clone();
         // Set by the first meeting, which Settings may not have seen.
         settings.notes.meeting_reminded |= current.notes.meeting_reminded;
         settings.general.settle_learned();
@@ -76,6 +79,7 @@ pub async fn save_settings(
         settings
     };
     reflect_settings(&app, &state, &settings);
+    crate::sync::notify_local_change(&app);
     let engine_error = state.apply().await;
     Ok(Saved {
         state: state.snapshot(),

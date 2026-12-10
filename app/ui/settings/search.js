@@ -30,6 +30,7 @@ const SEARCH_SYNONYMS = [
   ["delete", "forget", "clear"],
   ["recording", "audio"],
   ["web", "internet", "online", "look up"],
+  ["sync", "icloud", "dropbox", "onedrive", "google drive", "devices", "computers"],
 ];
 
 /** The tab that was open when a search began, to go back to. */

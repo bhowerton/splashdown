@@ -15,7 +15,7 @@ const SUBTAB_GROUPS = [
   { nav: "notes", tabs: [["notes", "Notes"], ["meetings", "Meetings"]] },
   { nav: "providers", tabs: [["providers", "AI Models"], ["spending", "Spending"]] },
   { nav: "history", tabs: [["history", "History"], ["insights", "Insights"]] },
-  { nav: "privacy", tabs: [["privacy", "Privacy"], ["permissions", "Permissions"], ["about", "About"]] },
+  { nav: "privacy", tabs: [["privacy", "Privacy"], ["sync", "Sync"], ["permissions", "Permissions"], ["about", "About"]] },
 ];
 
 function groupForTab(tab) {
@@ -68,6 +68,7 @@ function showTab(tab = (location.hash || "#general").slice(1)) {
   if (tab === "general") loadMicrophones();
   // Asks each agent's own program, so only when the tab is shown.
   if (tab === "privacy") renderCodingAgents();
+  if (tab === "sync") loadSync();
   if (tab === "about") {
     invoke("cli_path").then((path) => {
       $("about-cli-row").hidden = !path;
@@ -110,6 +111,7 @@ function render() {
   renderPermissions();
   renderPresets();
   renderPrivacy();
+  renderSyncCheckboxes();
   renderActions();
   renderSnippets();
   renderReplacements();
@@ -304,6 +306,13 @@ function collect() {
   s.general.microphone_backup = (s.general.microphone && $("gen-mic-backup").value) || null;
   s.general.budget = collectBudget();
   s.general.local_only = $("pv-local").checked;
+  s.sync = {
+    ...(s.sync ?? {}),
+    vocabulary: $("sync-vocab").checked ? null : false,
+    snippets: $("sync-snippets").checked ? null : false,
+    presets: $("sync-presets").checked ? null : false,
+    style: $("sync-style").checked ? null : false,
+  };
   s.general.share_app_name = $("pv-appname").checked ? null : false;
   s.general.share_recent = $("pv-recent").checked ? null : false;
   s.general.compose_reads_window = $("pv-window").checked ? null : false;

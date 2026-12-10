@@ -51,6 +51,7 @@ impl AppState {
         };
         reflect_settings(app, self, &settings);
         settings_changed_elsewhere(app);
+        crate::sync::notify_local_change(app);
         Ok(settings)
     }
 

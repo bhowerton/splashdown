@@ -106,6 +106,10 @@
 .subtabs { margin-bottom: 16px; }
 .subtabs button { display: inline-flex; align-items: center; gap: 6px; }
 .subtab-dot { margin-left: 0; }
+.sync-place { display: inline-flex; align-items: center; gap: 6px; }
+.sync-where { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
+.sync-icon { border-radius: 3px; }
+.sync-join { background: var(--surface-2); border-radius: 10px; margin: 8px 12px 12px; padding: 12px 14px; border: 1px solid var(--border); }
 .presets { display: grid; grid-template-columns: 210px 1fr; gap: 18px; align-items: start; margin-top: 14px; }
 .preset-list { display: flex; flex-direction: column; gap: 2px; position: sticky; top: 0; }
 .preset-item {

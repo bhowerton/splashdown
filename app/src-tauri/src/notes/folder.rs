@@ -356,18 +356,20 @@ pub fn service_icon(service: &str) -> Option<String> {
     icon
 }
 
-/// The sync services this computer has (best effort), each once.
-pub fn cloud_places() -> Vec<CloudPlace> {
+/// The sync services this computer has (best effort), each once, pointing to
+/// `folder_name` at the top of each drive.
+pub fn cloud_places_for(folder_name: &str) -> Vec<CloudPlace> {
     let mut places: Vec<CloudPlace> = sync_roots()
         .into_iter()
         .map(|(service, account, root)| {
-            let folder = root.join(NOTES_FOLDER_NAME);
+            let folder = root.join(folder_name);
+            let icon = service_icon(&service);
             CloudPlace {
                 service,
                 account,
                 label: label(&folder),
                 folder: folder.display().to_string(),
-                icon: None,
+                icon,
             }
         })
         .collect();
@@ -380,6 +382,21 @@ pub fn cloud_places() -> Vec<CloudPlace> {
         }
     }
     places
+}
+
+/// The sync services this computer has (best effort), each once, for Notes.
+pub fn cloud_places() -> Vec<CloudPlace> {
+    cloud_places_for(NOTES_FOLDER_NAME)
+}
+
+/// Human-readable label for a path (e.g. `Dropbox › Splashdown Sync`).
+pub fn folder_label(path: &Path) -> String {
+    label(path)
+}
+
+/// Which cloud sync service `path` lives inside, if any.
+pub fn folder_service(path: &Path) -> Option<&'static str> {
+    cloud_service(path)
 }
 
 /// A sync service's folder on this computer, for finding the same file

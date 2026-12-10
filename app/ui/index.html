@@ -686,6 +686,60 @@
       </div>
     </section>
 
+    <!-- ================= Sync ================= -->
+    <section id="tab-sync" class="tab" hidden>
+      <header class="page-head">
+        <span class="tile big t-privacy" aria-hidden="true"><svg><use href="#i-cloud"/></svg></span>
+        <div><h1>Sync</h1><p>Keep your dictionary, snippets, presets, and writing style in sync across your computers using a cloud folder you already have. No account or Splashdown server; API keys, hotkeys, models, hooks, and history stay on each computer.</p></div>
+      </header>
+      <div class="banner warn" id="sync-error" hidden></div>
+
+      <div class="group" id="sync-setup">
+        <div class="gh">Choose a cloud folder</div>
+        <div class="row column">
+          <span class="lbl">Sync with a folder on this computer<small>Each computer writes its own file inside <code>Splashdown Sync/devices/</code>, so edits on Mac and Windows merge cleanly without conflicted copies.</small></span>
+          <div id="sync-places" class="nt-places"></div>
+          <small id="sync-places-empty" hidden>No cloud drive folders were detected automatically. Choose any synced folder below.</small>
+          <div><button type="button" class="btn" id="sync-pick">Choose another folder…</button></div>
+        </div>
+        <div class="row column sync-join" id="sync-join" hidden>
+          <span class="lbl" id="sync-join-text"></span>
+          <div class="nt-places">
+            <button type="button" class="btn primary" id="sync-join-merge">Merge with this computer</button>
+            <button type="button" class="btn" id="sync-join-replace">Use synced only</button>
+            <button type="button" class="link" id="sync-join-cancel">Cancel</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="group" id="sync-active" hidden>
+        <div class="gh">Syncing</div>
+        <div class="row">
+          <span class="lbl"><span id="sync-where" class="sync-where"></span><small id="sync-meta"></small></span>
+          <span class="ma-buttons">
+            <button type="button" class="btn" id="sync-now">Sync now</button>
+            <button type="button" class="btn" id="sync-open">Show folder</button>
+            <button type="button" class="link" id="sync-stop">Stop syncing</button>
+          </span>
+        </div>
+        <div class="row">
+          <span class="lbl">Computers<small id="sync-devices"></small></span>
+        </div>
+      </div>
+
+      <div class="group" id="sync-scope">
+        <div class="gh">What syncs</div>
+        <label class="row"><span class="lbl">Vocabulary<small>Dictionary words, auto-learned corrections, forgotten words, and misheard hints.</small></span>
+          <input id="sync-vocab" type="checkbox" class="switch" data-setting></label>
+        <label class="row"><span class="lbl">Snippets &amp; replacements<small>Saved spoken phrases and find-and-replace rules.</small></span>
+          <input id="sync-snippets" type="checkbox" class="switch" data-setting></label>
+        <label class="row"><span class="lbl">Presets &amp; transforms<small>Formatting presets (preserving each OS's app rules) and saved rewrite transforms.</small></span>
+          <input id="sync-presets" type="checkbox" class="switch" data-setting></label>
+        <label class="row"><span class="lbl">Writing style<small>Short learned style descriptions per app category. Raw draft samples never sync.</small></span>
+          <input id="sync-style" type="checkbox" class="switch" data-setting></label>
+      </div>
+    </section>
+
     <!-- ================= About ================= -->
     <section id="tab-about" class="tab" hidden>
       <header class="page-head">
@@ -732,6 +786,7 @@
 <script src="settings/history.js"></script>
 <script src="settings/insights.js"></script>
 <script src="settings/privacy.js"></script>
+<script src="settings/sync.js"></script>
 <script src="settings/actions.js"></script>
 <script src="settings/spending.js"></script>
 <script src="settings/search.js"></script>

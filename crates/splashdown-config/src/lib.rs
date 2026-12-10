@@ -6,6 +6,7 @@ mod presets;
 mod secrets;
 mod settings;
 pub mod shared;
+pub mod sync;
 mod transforms;
 
 pub use presets::{
@@ -22,7 +23,8 @@ pub use settings::{
     HotkeySettings, LOCAL_FAST_MS, LOCAL_SLOW_MS, LoadError, MOST_TRANSLATE_TARGETS,
     MeetingSummary, MyAction, MyActionKind, NotesSettings, OtherAudio, PutIn, Replacement,
     ResolveError, Schedule, SearchEngine, Settings, Situation, SpeechChoice, SpeechProvider,
-    SpeechSettings, TEXT_SLOT, WatchedFolder, defaults, is_local_url, replacement_problem,
+    SpeechSettings, SyncSettings, TEXT_SLOT, WatchedFolder, defaults, is_local_url,
+    replacement_problem,
 };
 pub use transforms::{
     NOTHING_TO_DO, Place, Transform, builtin_transforms, is_nothing_to_do, tidy_answer,

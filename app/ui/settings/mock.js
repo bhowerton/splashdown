@@ -258,6 +258,41 @@ async function mockInvoke(cmd, args) {
       ];
     case "hooks_runs_clear":
       return null;
+    case "sync_status":
+      return {
+        enabled: !!mockInvoke.state.settings.sync?.folder,
+        folder: mockInvoke.state.settings.sync?.folder ?? null,
+        label: mockInvoke.state.settings.sync?.folder ? "iCloud Drive › Splashdown Sync" : null,
+        service: mockInvoke.state.settings.sync?.folder ? "iCloud Drive" : null,
+        service_icon: null,
+        device_id: "mac-demo",
+        device_name: "MacBook Pro",
+        vocabulary: true,
+        snippets: true,
+        presets: true,
+        style: true,
+        last_synced_ms: Date.now() - 30_000,
+        devices: [{ device_id: "mac-demo", device_name: "MacBook Pro", platform: "macos", updated_at: Date.now() }],
+        summary: { devices: [], words: 12, snippets: 1, replacements: 0, presets: 6, transforms: 4, styles: 1 },
+        error: null,
+        places: [
+          { service: "iCloud Drive", account: null, folder: "~/iCloud Drive/Splashdown Sync", label: "iCloud Drive › Splashdown Sync", icon: null, same_as_notes: true },
+          { service: "Dropbox", account: null, folder: "~/Dropbox/Splashdown Sync", label: "Dropbox › Splashdown Sync", icon: null, same_as_notes: false },
+        ],
+      };
+    case "sync_inspect":
+      return { devices: [], words: 0, snippets: 0, replacements: 0, presets: 0, transforms: 0, styles: 0 };
+    case "sync_enable":
+      mockInvoke.state.settings.sync = { ...(mockInvoke.state.settings.sync ?? {}), folder: args.folder };
+      return { status: await mockInvoke("sync_status"), state: mockInvoke.state };
+    case "sync_disable":
+      mockInvoke.state.settings.sync = { ...(mockInvoke.state.settings.sync ?? {}), folder: null };
+      return { status: await mockInvoke("sync_status"), state: mockInvoke.state };
+    case "sync_run_now":
+      return { status: await mockInvoke("sync_status"), state: mockInvoke.state };
+    case "sync_pick_folder":
+    case "sync_open_folder":
+      return null;
     case "hooks_secret":
     case "hooks_new_secret":
       return "sds_0123456789abcdef";

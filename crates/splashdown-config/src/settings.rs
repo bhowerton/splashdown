@@ -43,6 +43,7 @@ mod notes;
 mod providers;
 mod replacements;
 mod resolve;
+mod sync;
 
 pub use actions::*;
 pub use general::*;
@@ -52,6 +53,7 @@ pub use notes::*;
 pub use providers::*;
 pub use replacements::*;
 pub use resolve::*;
+pub use sync::*;
 
 use std::path::Path;
 
@@ -87,6 +89,8 @@ pub struct Settings {
     pub actions: ActionSettings,
     /// Scripts, programs and web addresses run when something happens.
     pub hooks: Vec<Hook>,
+    /// Folder-backed cross-device sync (dictionary, snippets, presets, style).
+    pub sync: SyncSettings,
 }
 
 #[derive(Debug, thiserror::Error)]
