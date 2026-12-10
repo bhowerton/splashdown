@@ -449,7 +449,7 @@ impl Helper {
 }
 
 impl Process {
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn round_trip(&mut self, line: &str, limit: Duration) -> std::io::Result<LocalLlmReply> {
         self.round_trip_streaming(line, limit, &mut |_| {})
     }
