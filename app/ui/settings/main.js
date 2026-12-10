@@ -8,7 +8,60 @@ let state = null;
 
 // ---------------------------------------------------------------- tabs
 
+/** Grouped sections that share one sidebar entry with a top switcher, keeping
+ *  every direct hash (#meetings, #spending, #insights, #permissions, #about)
+ *  working transparently. */
+const SUBTAB_GROUPS = [
+  { nav: "notes", tabs: [["notes", "Notes"], ["meetings", "Meetings"]] },
+  { nav: "providers", tabs: [["providers", "AI Models"], ["spending", "Spending"]] },
+  { nav: "history", tabs: [["history", "History"], ["insights", "Insights"]] },
+  { nav: "privacy", tabs: [["privacy", "Privacy"], ["permissions", "Permissions"], ["about", "About"]] },
+];
+
+function groupForTab(tab) {
+  return SUBTAB_GROUPS.find((g) => g.tabs.some(([id]) => id === tab)) ?? null;
+}
+
+function renderSubtabs(tab) {
+  const bar = $("subtabs");
+  if (!bar) return;
+  const group = groupForTab(tab);
+  bar.hidden = !group;
+  if (!group) {
+    bar.replaceChildren();
+    return;
+  }
+  const needsPerm = state && !permissionsDone();
+  bar.replaceChildren(
+    ...group.tabs.map(([id, label]) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.role = "tab";
+      const on = id === tab;
+      b.className = on ? "on" : "";
+      b.setAttribute("aria-selected", String(on));
+      b.textContent = label;
+      if (id === "permissions" && needsPerm) {
+        const dot = document.createElement("span");
+        dot.className = "dot-warn subtab-dot";
+        dot.setAttribute("aria-hidden", "true");
+        b.append(dot);
+      }
+      b.onclick = () => {
+        try {
+          history.replaceState(null, "", `#${id}`);
+        } catch {
+          /* ignore */
+        }
+        showTab(id);
+      };
+      return b;
+    }),
+  );
+}
+
 function showTab(tab = (location.hash || "#general").slice(1)) {
+  if (!document.getElementById(`tab-${tab}`)) tab = "general";
   if (tab === "history") loadHistory();
   if (tab === "insights") loadInsights();
   if (tab === "presets") loadRecentApps();
@@ -22,12 +75,14 @@ function showTab(tab = (location.hash || "#general").slice(1)) {
     }).catch(() => {});
   }
   document.querySelectorAll(".tab").forEach((s) => (s.hidden = s.id !== `tab-${tab}`));
+  const navTab = groupForTab(tab)?.nav ?? tab;
   document.querySelectorAll(".side a[data-tab]").forEach((a) => {
-    const on = a.dataset.tab === tab;
+    const on = a.dataset.tab === navTab;
     a.classList.toggle("on", on);
     if (on) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   });
+  renderSubtabs(tab);
   document.querySelector(`#tab-${tab} h1`)?.setAttribute("tabindex", "-1");
 }
 document.querySelectorAll(".side a[data-tab]").forEach((a) => {
@@ -231,6 +286,7 @@ function collect() {
   s.general.reply_in_their_language = $("gen-their").checked;
   s.general.mini_bar = $("gen-mini-bar").checked ? true : null;
   s.general.noise_reduction = $("gen-noise").checked ? true : null;
+  s.general.warm_mic = $("gen-warm-mic").checked ? true : null;
   s.general.history_days = Number($("hist-days").value) || null;
   // Turn down (the default) is saved as unset.
   s.general.other_sounds = $("gen-other-audio").value === "lower" ? null : $("gen-other-audio").value;

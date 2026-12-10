@@ -50,31 +50,70 @@ impl Replacements {
     }
 }
 
-/// Snippets with their fill-ins replaced for a dictation happening `now`:
-/// `{date}`, `{iso-date}`, `{day}`, `{time}` and `{clipboard}`.
-pub fn fill_in(
-    snippets: &[Snippet],
-    now: DateTime<Local>,
-    clipboard: Option<&str>,
-) -> Vec<Snippet> {
+/// Values substituted into snippet fill-in tokens for a dictation.
+#[derive(Debug, Clone)]
+pub struct SnippetContext<'a> {
+    pub now: DateTime<Local>,
+    pub clipboard: Option<&'a str>,
+    pub app_name: Option<&'a str>,
+    pub user_name: Option<&'a str>,
+    pub selection: Option<&'a str>,
+}
+
+/// Replaces both `{name}` and `{{name}}` forms of a fill-in token.
+fn replace_token(text: &str, name: &str, value: &str) -> String {
+    let double = format!("{{{{{name}}}}}");
+    let single = format!("{{{name}}}");
+    text.replace(&double, value).replace(&single, value)
+}
+
+fn has_token(text: &str, name: &str) -> bool {
+    text.contains(&format!("{{{name}}}")) || text.contains(&format!("{{{{{name}}}}}"))
+}
+
+/// Snippets with their fill-ins replaced for a dictation:
+/// `{date}`, `{iso-date}`, `{day}`, `{month}`, `{year}`, `{time}`, `{time-24}`,
+/// `{datetime}`, `{clipboard}`, `{app}`, `{user}`, and `{selected}` (plus
+/// double-brace `{{...}}` aliases).
+pub fn fill_in_with(snippets: &[Snippet], ctx: &SnippetContext<'_>) -> Vec<Snippet> {
     snippets
         .iter()
         .map(|s| {
             if !s.text.contains('{') {
                 return s.clone();
             }
-            let mut text = s
-                .text
-                .replace("{date}", &now.format("%B %-d, %Y").to_string())
-                .replace("{iso-date}", &now.format("%Y-%m-%d").to_string())
-                .replace("{day}", &now.format("%A").to_string())
-                .replace("{time}", &now.format("%-I:%M %p").to_string());
-            if text.contains("{clipboard}") {
-                let paste = clipboard
+            let now = ctx.now;
+            let mut text = s.text.clone();
+            for (name, val) in [
+                ("date", now.format("%B %-d, %Y").to_string()),
+                ("iso-date", now.format("%Y-%m-%d").to_string()),
+                ("day", now.format("%A").to_string()),
+                ("month", now.format("%B").to_string()),
+                ("year", now.format("%Y").to_string()),
+                ("time", now.format("%-I:%M %p").to_string()),
+                ("time-24", now.format("%H:%M").to_string()),
+                ("datetime", now.format("%Y-%m-%d %H:%M").to_string()),
+            ] {
+                if has_token(&text, name) {
+                    text = replace_token(&text, name, &val);
+                }
+            }
+            if has_token(&text, "clipboard") {
+                let paste = ctx
+                    .clipboard
                     .map(str::to_string)
                     .or_else(splashdown_platform::clipboard_text)
                     .unwrap_or_default();
-                text = text.replace("{clipboard}", &paste);
+                text = replace_token(&text, "clipboard", &paste);
+            }
+            if has_token(&text, "app") {
+                text = replace_token(&text, "app", ctx.app_name.unwrap_or_default());
+            }
+            if has_token(&text, "user") {
+                text = replace_token(&text, "user", ctx.user_name.unwrap_or_default());
+            }
+            if has_token(&text, "selected") {
+                text = replace_token(&text, "selected", ctx.selection.unwrap_or_default());
             }
             Snippet {
                 trigger: s.trigger.clone(),
@@ -82,6 +121,24 @@ pub fn fill_in(
             }
         })
         .collect()
+}
+
+/// Convenience wrapper for callers without app/user/selection context.
+pub fn fill_in(
+    snippets: &[Snippet],
+    now: DateTime<Local>,
+    clipboard: Option<&str>,
+) -> Vec<Snippet> {
+    fill_in_with(
+        snippets,
+        &SnippetContext {
+            now,
+            clipboard,
+            app_name: None,
+            user_name: None,
+            selection: None,
+        },
+    )
 }
 
 #[cfg(test)]
@@ -140,14 +197,35 @@ mod tests {
     #[test]
     fn snippets_get_their_fill_ins() {
         let now = Local.with_ymd_and_hms(2026, 10, 30, 15, 4, 0).unwrap();
-        let snippets = [Snippet {
-            trigger: "sign off".into(),
-            text: "Thanks — {day}, {date} ({iso-date}) at {time}. {clipboard}".into(),
-        }];
-        let filled = fill_in(&snippets, now, Some("Link"));
+        let snippets = [
+            Snippet {
+                trigger: "sign off".into(),
+                text: "Thanks — {day}, {date} ({iso-date}) at {time}. {clipboard}".into(),
+            },
+            Snippet {
+                trigger: "meta".into(),
+                text: "{{user}} in {{app}} ({{datetime}} / {time-24} / {month} {year}): {selected}"
+                    .into(),
+            },
+        ];
+        let filled = fill_in(&snippets[..1], now, Some("Link"));
         assert_eq!(
             filled[0].text,
             "Thanks — Friday, October 30, 2026 (2026-10-30) at 3:04 PM. Link"
+        );
+        let rich = fill_in_with(
+            &snippets[1..],
+            &SnippetContext {
+                now,
+                clipboard: Some("Link"),
+                app_name: Some("Slack"),
+                user_name: Some("Ben"),
+                selection: Some("Q4"),
+            },
+        );
+        assert_eq!(
+            rich[0].text,
+            "Ben in Slack (2026-10-30 15:04 / 15:04 / October 2026): Q4"
         );
     }
 }

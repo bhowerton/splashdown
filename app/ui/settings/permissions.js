@@ -25,6 +25,8 @@ function renderPermissions() {
   $("perm-intro").hidden = done;
   $("perm-key").textContent = dictationKeyLabel(state);
   $("perm-badge").hidden = done;
+  const subtabDot = document.querySelector("#subtabs .subtab-dot");
+  if (subtabDot) subtabDot.hidden = done;
 }
 
 /** Permissions change in System Settings; keep the indicators current while

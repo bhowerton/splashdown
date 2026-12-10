@@ -38,26 +38,18 @@
       <a href="#presets" data-tab="presets"><span class="tile t-presets" aria-hidden="true"><svg><use href="#i-presets"/></svg></span>Presets</a>
       <a href="#actions" data-tab="actions"><span class="tile t-actions" aria-hidden="true"><svg><use href="#i-actions"/></svg></span>Actions</a>
     </div>
-    <div class="side-group" role="group" aria-labelledby="sg-notes"><div class="side-h" id="sg-notes">Notes &amp; meetings</div>
-      <a href="#notes" data-tab="notes"><span class="tile t-notes" aria-hidden="true"><svg><use href="#i-notes"/></svg></span>Notes</a>
-      <a href="#meetings" data-tab="meetings"><span class="tile t-meetings" aria-hidden="true"><svg><use href="#i-meetings"/></svg></span>Meetings</a>
+    <div class="side-group" role="group" aria-labelledby="sg-workspace"><div class="side-h" id="sg-workspace">Workspace</div>
+      <a href="#notes" data-tab="notes"><span class="tile t-notes" aria-hidden="true"><svg><use href="#i-notes"/></svg></span>Notes &amp; meetings</a>
+      <a href="#providers" data-tab="providers"><span class="tile t-providers" aria-hidden="true"><svg><use href="#i-providers"/></svg></span>Models &amp; spending</a>
     </div>
-    <div class="side-group" role="group" aria-labelledby="sg-ai"><div class="side-h" id="sg-ai">AI</div>
-      <a href="#providers" data-tab="providers"><span class="tile t-providers" aria-hidden="true"><svg><use href="#i-providers"/></svg></span>AI Models</a>
-      <a href="#spending" data-tab="spending"><span class="tile t-spending" aria-hidden="true"><svg><use href="#i-spending"/></svg></span>Spending</a>
-    </div>
-    <div class="side-group" role="group" aria-labelledby="sg-data"><div class="side-h" id="sg-data">Your data</div>
-      <a href="#insights" data-tab="insights"><span class="tile t-insights" aria-hidden="true"><svg><use href="#i-insights"/></svg></span>Insights</a>
-      <a href="#history" data-tab="history"><span class="tile t-history" aria-hidden="true"><svg><use href="#i-history"/></svg></span>History</a>
-      <a href="#privacy" data-tab="privacy"><span class="tile t-privacy" aria-hidden="true"><svg><use href="#i-privacy"/></svg></span>Privacy</a>
-    </div>
-    <div class="side-group" role="group" aria-labelledby="sg-app"><div class="side-h" id="sg-app">App</div>
-      <a href="#permissions" data-tab="permissions"><span class="tile t-permissions" aria-hidden="true"><svg><use href="#i-permissions"/></svg></span>Permissions<span class="dot-warn" id="perm-badge" hidden></span></a>
-      <a href="#about" data-tab="about"><span class="tile t-about" aria-hidden="true"><svg><use href="#i-about"/></svg></span>About</a>
+    <div class="side-group" role="group" aria-labelledby="sg-app"><div class="side-h" id="sg-app">Data &amp; system</div>
+      <a href="#history" data-tab="history"><span class="tile t-history" aria-hidden="true"><svg><use href="#i-history"/></svg></span>Activity</a>
+      <a href="#privacy" data-tab="privacy"><span class="tile t-privacy" aria-hidden="true"><svg><use href="#i-privacy"/></svg></span>Privacy &amp; system<span class="dot-warn" id="perm-badge" hidden></span></a>
     </div>
   </nav>
 
   <main class="pane">
+    <div id="subtabs" class="subtabs seg" role="tablist" aria-label="Section view" hidden></div>
     <!-- ================= Search ================= -->
     <section id="tab-search" class="tab" hidden aria-live="polite">
       <header class="page-head">
@@ -112,6 +104,8 @@
           <select id="gen-mic" data-setting></select></div>
         <div class="row" id="gen-mic-backup-row" hidden><span class="lbl"><label for="gen-mic-backup">If it's not connected</label><small>Use this one instead, e.g. your laptop's own microphone when the desk mic is unplugged</small></span>
           <select id="gen-mic-backup" data-setting></select></div>
+        <label class="row"><span class="lbl">Keep microphone ready (instant start)<small>Holds your microphone open with a 0.4 s rolling buffer so dictation starts immediately without clipping the first word. Off by default; your system's microphone indicator stays on while enabled.</small></span>
+          <input id="gen-warm-mic" type="checkbox" class="switch" data-setting></label>
       </div>
       <div class="group">
         <div class="gh">While you speak</div>
@@ -358,7 +352,8 @@
       <div class="group">
         <div class="gh">Snippets</div>
         <div class="row column">
-          <span class="lbl">Say a phrase, get saved text<small>e.g. say “my address” to insert your full address. Works mid-sentence too; the AI never rewords the saved text. Fill-ins: <code>{date}</code>, <code>{day}</code>, <code>{time}</code>, <code>{iso-date}</code> and <code>{clipboard}</code>.</small></span>
+          <span class="lbl">Say a phrase, get saved text<small>e.g. say “my address” to insert your full address. Works mid-sentence too; the AI never rewords the saved text. Click a fill-in below to insert it (<code>{date}</code>, <code>{iso-date}</code>, <code>{time}</code>, <code>{time-24}</code>, <code>{day}</code>, <code>{clipboard}</code>, <code>{app}</code>, <code>{user}</code>, <code>{selected}</code>; double braces like <code>{{date}}</code> also work).</small></span>
+          <div id="snippet-tokens" class="snippet-tokens" aria-label="Snippet fill-in tokens"></div>
           <div id="snippets" class="rules"></div>
           <small id="snippet-warn" class="warn-text" hidden></small>
           <div><button class="btn" id="snippet-add">+ Add snippet</button></div>

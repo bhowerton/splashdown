@@ -261,6 +261,7 @@ function renderGeneral() {
   $("gen-their-note").classList.toggle("warn-text", screenOff);
   $("gen-mini-bar").checked = s.general.mini_bar === true;
   $("gen-noise").checked = s.general.noise_reduction === true;
+  $("gen-warm-mic").checked = s.general.warm_mic === true;
   setValue($("gen-other-audio"), s.general.other_sounds ?? "lower");
   // A number of days set by hand in config.toml gets its own choice.
   const days = String(s.general.history_days ?? "");
