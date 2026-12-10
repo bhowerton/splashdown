@@ -338,15 +338,21 @@ pub(crate) fn paste_text(text: &str) -> Result<()> {
     // that's the one to restore, not our earlier text.
     let saved = take_pending(&pb).unwrap_or_else(|| snapshot(&pb));
     if !write_text(&pb, text, true) {
+        restore(&pb, &saved);
         return Err(PlatformError::Failed(
             "couldn't write to the clipboard".into(),
         ));
     }
     let ours = pb.changeCount();
-    post_key(
+    if let Err(e) = post_key(
         KEY_V.load(Ordering::Relaxed),
         CGEventFlags::CGEventFlagCommand,
-    )?;
+    ) {
+        if pb.changeCount() == ours {
+            restore(&pb, &saved);
+        }
+        return Err(e);
+    }
     std::thread::sleep(PASTE_SETTLE);
     // Some apps (Chrome under load) read the clipboard well after ⌘V, so
     // the user's clipboard goes back later, in the background, and only if
@@ -355,13 +361,14 @@ pub(crate) fn paste_text(text: &str) -> Result<()> {
     *PENDING_RESTORE.locked() = Some(PendingRestore { saved, ours, paste });
     std::thread::spawn(move || {
         std::thread::sleep(RESTORE_AFTER);
+        // Hold `PENDING_RESTORE` across the changeCount check and restore so a
+        // concurrent `paste_text` cannot interleave and have its clipboard
+        // overwritten by this stale restore.
         let mut slot = PENDING_RESTORE.locked();
-        // A later paste took over the restore.
         if slot.as_ref().is_none_or(|p| p.paste != paste) {
             return;
         }
         let pending = slot.take().expect("checked above");
-        drop(slot);
         let pb = general();
         if pb.changeCount() == pending.ours {
             restore(&pb, &pending.saved);
@@ -398,6 +405,7 @@ pub(crate) fn type_text(text: &str, soft_breaks: bool) -> Result<()> {
         CGEventFlags::CGEventFlagNull
     };
     for (i, line) in text.split('\n').enumerate() {
+        let line = line.trim_end_matches('\r');
         if i > 0 {
             post_key(KEY_RETURN, line_break)?;
         }

@@ -47,6 +47,9 @@ pub fn reveal_in_file_manager(path: &std::path::Path) -> Result<()> {
         // quoting of the whole argument confuses it, and so do the forward
         // slashes of a note in a subfolder.
         let path = path.to_string_lossy().replace('/', "\\");
+        if path.contains('"') || path.chars().any(char::is_control) {
+            return Err(PlatformError::Failed("invalid path".into()));
+        }
         let mut c = std::process::Command::new("explorer");
         c.raw_arg(format!("/select,\"{path}\""));
         c

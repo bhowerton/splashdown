@@ -256,7 +256,11 @@ struct TranscribeFileIntent: AppIntent {
             let folder = FileManager.default.temporaryDirectory
                 .appendingPathComponent("splashdown-shortcuts-\(UUID().uuidString)")
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let url = folder.appendingPathComponent(file.filename.isEmpty ? "Recording.m4a" : file.filename)
+            let rawName = URL(fileURLWithPath: file.filename).lastPathComponent
+            let safeName = (rawName.isEmpty || rawName == "." || rawName == ".." || rawName == "/")
+                ? "Recording.m4a"
+                : rawName
+            let url = folder.appendingPathComponent(safeName)
             try file.data.write(to: url)
             copy = folder
             path = url.path

@@ -480,10 +480,24 @@ impl Controller {
                     .and_then(|f| f.field_text().map(|t| (f, t)))
             })
             .flatten();
-        // Nothing to type into (a web page outside any field, a list): the
-        // keys go nowhere, so the text stays on the clipboard to paste.
+        // Nothing to type into (a web page outside any field, a list): don't
+        // send keystrokes or paste (which could fire app shortcuts); copy to
+        // the clipboard instead.
         let takes_text = active.focus.as_ref().and_then(Focus::takes_text);
-        let no_field = takes_text == Some(false);
+        if takes_text == Some(false) {
+            if let Some(rewrite) = &rewrite {
+                rewrite.log(Went::Copied);
+            }
+            tracing::info!("no text field in {app_id}: copied instead");
+            let _ = splashdown_platform::copy_to_clipboard(&outcome.text);
+            self.last_text = outcome.text.clone();
+            let note = if send { " (not sent)" } else { "" };
+            self.notice(
+                Tone::Warning,
+                &format!("No text box — copied to clipboard{note}"),
+            );
+            return;
+        }
         // Nothing says whether what has focus takes text (an app that
         // reports nothing, a part of one it has no name for), or, over a
         // selection, whether its text can be changed. Where its text can be
@@ -547,18 +561,11 @@ impl Controller {
             rewrite.log(Went::CheckFailedShown);
             return self.show_rewritten(&active, &outcome, rewrite, send);
         }
-        if no_field || lost {
+        if lost {
             if let Some(rewrite) = &rewrite {
                 rewrite.log(Went::Copied);
             }
-            tracing::info!(
-                "{} in {app_id}: copied instead",
-                if no_field {
-                    "no text field"
-                } else {
-                    "the paste didn't show up"
-                }
-            );
+            tracing::info!("the paste didn't show up in {app_id}: copied instead");
             let _ = splashdown_platform::copy_to_clipboard(&outcome.text);
             self.last_text = outcome.text.clone();
             let note = if send { " (not sent)" } else { "" };

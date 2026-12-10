@@ -14,5 +14,8 @@
   <!-- Meeting titles from the calendar, when the user turns it on. -->
   <key>com.apple.security.personal-information.calendars</key>
   <true/>
+  <!-- Reminders added by voice actions or hooks, when the user turns them on. -->
+  <key>com.apple.security.personal-information.reminders</key>
+  <true/>
 </dict>
 </plist>

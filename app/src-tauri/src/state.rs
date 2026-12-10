@@ -92,6 +92,9 @@ impl AppState {
     /// Rebuilds the engine from current settings and keys, and hands it to
     /// the session. Returns the engine error, if any.
     pub async fn apply(&self) -> Option<String> {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static APPLY_GEN: AtomicU64 = AtomicU64::new(0);
+        let seq = APPLY_GEN.fetch_add(1, Ordering::SeqCst) + 1;
         let settings = self.settings();
         self.history.set_keep_days(settings.general.history_days());
         let keys = engine::keys(&settings);
@@ -99,6 +102,10 @@ impl AppState {
             .await
             .unwrap_or_else(|e| Err(e.to_string()));
         let error = built.as_ref().err().cloned();
+        // Drop stale builds if a newer `apply()` started while we were running.
+        if APPLY_GEN.load(Ordering::SeqCst) != seq {
+            return self.engine_error.locked().clone();
+        }
         *self.engine_error.locked() = error.clone();
         self.session.reconfigure(built, keys);
         error

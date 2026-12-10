@@ -57,25 +57,34 @@ pub fn write<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
 /// leaves what was there, never half of the new.
 pub fn write_text(path: &Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
     let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(".tmp");
+    name.push(format!(
+        ".{}.{}.tmp",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
     let beside = path.with_file_name(name);
     let written = std::fs::File::create(&beside).and_then(|mut file| {
         file.write_all(text.as_bytes())?;
         file.sync_all()
     });
-    match written.and_then(|()| std::fs::rename(&beside, path)) {
-        Ok(()) => Ok(()),
-        Err(_) => {
-            let _ = std::fs::remove_file(&beside);
-            // Something holds the file for a moment (a virus scanner, on
-            // Windows): written in place instead.
-            std::fs::write(path, text)
-        }
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&beside);
+        return Err(e);
     }
+    if std::fs::rename(&beside, path).is_err() {
+        let _ = std::fs::remove_file(&beside);
+        // Something holds the file for a moment (a virus scanner, on
+        // Windows): written in place only after the temp write succeeded.
+        std::fs::write(path, text)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

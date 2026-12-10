@@ -49,10 +49,11 @@ public func splashdown_screenshot(
                 ? CGRect(x: regionX, y: regionY, width: regionW, height: regionH)
                 : nil
             let points = region?.size ?? display.frame.size
-            let longEdge = max(points.width, points.height)
-            let scale = min(1.0, Double(maxLongEdge) / Double(longEdge))
-            let width = Int((points.width * scale).rounded())
-            let height = Int((points.height * scale).rounded())
+            let longEdge = max(1.0, max(points.width, points.height))
+            let targetEdge = max(1, Int(maxLongEdge))
+            let scale = min(1.0, Double(targetEdge) / Double(longEdge))
+            let width = max(1, Int((points.width * scale).rounded()))
+            let height = max(1, Int((points.height * scale).rounded()))
             let config = SCStreamConfiguration()
             config.width = width
             config.height = height

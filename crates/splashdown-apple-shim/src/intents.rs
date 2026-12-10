@@ -56,7 +56,10 @@ extern "C" fn on_request(request: *const c_char, ctx: *mut c_void, answer: Answe
         // The whole `Context`, not just its (unsendable) pointer field.
         let ctx = ctx;
         let result = match RESPOND.get() {
-            Some(respond) => respond(request),
+            Some(respond) => {
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| respond(request)))
+                    .unwrap_or_else(|_| Err("Splashdown ran into an unexpected error.".into()))
+            }
             None => Err("Splashdown is still starting. Try again in a moment.".into()),
         };
         let (status, text) = match result {

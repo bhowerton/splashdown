@@ -179,16 +179,20 @@ fn root_of(pid: u32, processes: &HashMap<u32, (u32, String)>) -> u32 {
     at
 }
 
-/// Receives the activation's result (on a COM thread).
+/// Receives the activation's result (on a COM thread), keeping the
+/// activation params alive until Windows finishes reading them.
 #[implement(IActivateAudioInterfaceCompletionHandler, IAgileObject)]
-struct Activated(mpsc::Sender<()>);
+struct Activated {
+    tx: mpsc::Sender<()>,
+    _params: Box<AUDIOCLIENT_ACTIVATION_PARAMS>,
+}
 
 impl IActivateAudioInterfaceCompletionHandler_Impl for Activated_Impl {
     fn ActivateCompleted(
         &self,
         _operation: Ref<IActivateAudioInterfaceAsyncOperation>,
     ) -> windows::core::Result<()> {
-        let _ = self.0.send(());
+        let _ = self.tx.send(());
         Ok(())
     }
 }
@@ -303,7 +307,7 @@ fn start(pid: u32) -> Result<(IAudioClient, IAudioCaptureClient, HANDLE)> {
     };
     // SAFETY: COM for this thread, which lives as long as the capture.
     let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-    let mut params = AUDIOCLIENT_ACTIVATION_PARAMS {
+    let mut params = Box::new(AUDIOCLIENT_ACTIVATION_PARAMS {
         ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
         Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
             ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
@@ -311,30 +315,38 @@ fn start(pid: u32) -> Result<(IAudioClient, IAudioCaptureClient, HANDLE)> {
                 ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
             },
         },
-    };
-    let blob = PROPVARIANT {
+    });
+    // ManuallyDrop: `PROPVARIANT`'s Drop calls `PropVariantClear`, which calls
+    // `CoTaskMemFree` on a `VT_BLOB`'s `pBlobData` — our buffer is owned by
+    // `params` (in `Activated`), not the COM task allocator.
+    let blob = std::mem::ManuallyDrop::new(PROPVARIANT {
         Anonymous: PROPVARIANT_0 {
             Anonymous: std::mem::ManuallyDrop::new(PROPVARIANT_0_0 {
                 vt: VT_BLOB,
                 Anonymous: PROPVARIANT_0_0_0 {
                     blob: BLOB {
                         cbSize: size_of::<AUDIOCLIENT_ACTIVATION_PARAMS>() as u32,
-                        pBlobData: (&raw mut params).cast(),
+                        pBlobData: (&raw mut *params).cast(),
                     },
                 },
                 ..Default::default()
             }),
         },
-    };
+    });
     let (done_tx, done_rx) = mpsc::channel();
-    let handler: IActivateAudioInterfaceCompletionHandler = Activated(done_tx).into();
-    // SAFETY: `blob` points at `params`, both alive until activation
-    // completes (waited for below); the handler is a COM object we own.
+    let handler: IActivateAudioInterfaceCompletionHandler = Activated {
+        tx: done_tx,
+        _params: params,
+    }
+    .into();
+    // SAFETY: `blob` points at the boxed `params` owned by `handler` (alive
+    // until Windows releases the completion handler, even on timeout);
+    // `ManuallyDrop` ensures `PropVariantClear` never frees `pBlobData`.
     let operation = unsafe {
         ActivateAudioInterfaceAsync(
             VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
             &IAudioClient::IID,
-            Some(&raw const blob),
+            Some(&raw const *blob),
             &handler,
         )
     }
@@ -380,10 +392,14 @@ fn start(pid: u32) -> Result<(IAudioClient, IAudioCaptureClient, HANDLE)> {
             .map_err(|e| failed("set-up", e))?;
         let capture: IAudioCaptureClient = client.GetService().map_err(|e| failed("capture", e))?;
         let event = CreateEventW(None, false, false, None).map_err(|e| failed("event", e))?;
-        client
-            .SetEventHandle(event)
-            .map_err(|e| failed("event", e))?;
-        client.Start().map_err(|e| failed("start", e))?;
+        if let Err(e) = client.SetEventHandle(event) {
+            let _ = CloseHandle(event);
+            return Err(failed("event", e));
+        }
+        if let Err(e) = client.Start() {
+            let _ = CloseHandle(event);
+            return Err(failed("start", e));
+        }
         Ok((client, capture, event))
     }
 }

@@ -35,10 +35,11 @@ impl StreamTyper {
         replacements: Replacements,
     ) -> Option<Self> {
         // A terminal runs each line it's given, a password field doesn't
-        // want a draft, and in a spreadsheet a typed line break moves to
-        // another cell.
+        // want a draft, a non-text surface would receive raw shortcuts, and in
+        // a spreadsheet a typed line break moves to another cell.
         if splashdown_platform::is_terminal(&focus.app.id)
             || focus.is_secure_field()
+            || focus.takes_text() == Some(false)
             || is_spreadsheet(focus)
         {
             return None;

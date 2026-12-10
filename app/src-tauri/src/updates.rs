@@ -396,6 +396,12 @@ pub async fn install(app: &AppHandle, unasked: bool) -> Result<(), String> {
 
     match result {
         Ok(()) => {
+            if unasked && (!idle(app) || crate::meeting::is_running()) {
+                tracing::info!("update installed; waiting until idle before relaunching");
+                while !idle(app) || crate::meeting::is_running() {
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                }
+            }
             tracing::info!("update installed; relaunching");
             // Restarting skips the exit event.
             splashdown_platform::restore_output();
