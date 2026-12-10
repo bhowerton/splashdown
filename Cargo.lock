@@ -6735,6 +6735,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "sherpa-onnx",
  "splashdown-apple-shim",
  "splashdown-audio",

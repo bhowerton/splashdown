@@ -40,12 +40,33 @@ pub(super) async fn download_file(
     dest: &Path,
     progress: impl FnMut(u64, Option<u64>),
 ) -> Result<PathBuf, ProviderError> {
-    download_with(url, dest, STALL, Duration::from_secs(2), progress).await
+    download_with(url, dest, None, STALL, Duration::from_secs(2), progress).await
+}
+
+/// Like [`download_file`], and checks the completed `.part` file's SHA-256
+/// digest before renaming it into `dest`. If the digest doesn't match, the
+/// `.part` file is discarded and retried from scratch.
+pub(super) async fn download_verified(
+    url: &str,
+    dest: &Path,
+    expected_sha256: &str,
+    progress: impl FnMut(u64, Option<u64>),
+) -> Result<PathBuf, ProviderError> {
+    download_with(
+        url,
+        dest,
+        Some(expected_sha256),
+        STALL,
+        Duration::from_secs(2),
+        progress,
+    )
+    .await
 }
 
 pub(super) async fn download_with(
     url: &str,
     dest: &Path,
+    expected_sha256: Option<&str>,
     stall: Duration,
     pause: Duration,
     mut progress: impl FnMut(u64, Option<u64>),
@@ -69,7 +90,24 @@ pub(super) async fn download_with(
     let mut attempt = 1;
     loop {
         match fetch(&client, url, &part, stall, &mut progress).await {
-            Ok(()) => break,
+            Ok(()) => {
+                if let Some(expected) = expected_sha256
+                    && let Err(e) = verify_sha256(&part, expected).await
+                {
+                    let _ = std::fs::remove_file(&part);
+                    let _ = std::fs::remove_file(tag_file(&part));
+                    if attempt < ATTEMPTS {
+                        tracing::warn!(
+                            "model download, try {attempt} of {ATTEMPTS}: {e}; trying again"
+                        );
+                        tokio::time::sleep(pause * attempt).await;
+                        attempt += 1;
+                        continue;
+                    }
+                    return Err(e);
+                }
+                break;
+            }
             Err(Failed::Again(e)) if attempt < ATTEMPTS => {
                 tracing::info!("model download, try {attempt} of {ATTEMPTS}: {e}; trying again");
                 tokio::time::sleep(pause * attempt).await;
@@ -81,6 +119,43 @@ pub(super) async fn download_with(
     rename(&part, dest).await?;
     let _ = std::fs::remove_file(tag_file(&part));
     Ok(dest.to_path_buf())
+}
+
+async fn verify_sha256(path: &Path, expected: &str) -> Result<(), ProviderError> {
+    let path = path.to_path_buf();
+    let actual = tokio::task::spawn_blocking(move || sha256_hex(&path))
+        .await
+        .map_err(|e| ProviderError::Unavailable(format!("couldn't verify model file: {e}")))?
+        .map_err(io_error)?;
+    if !actual.eq_ignore_ascii_case(expected) {
+        return Err(ProviderError::Unavailable(format!(
+            "downloaded model failed integrity check (expected sha256 {expected}, got {actual})"
+        )));
+    }
+    Ok(())
+}
+
+fn sha256_hex(path: &Path) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write as _;
+    use std::io::Read;
+
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(64);
+    for b in digest {
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    Ok(hex)
 }
 
 /// Beside a `.part`: what the server said of the file it is part of.
@@ -411,7 +486,7 @@ mod tests {
 
     async fn get(url: &str, dest: &Path) -> Result<PathBuf, ProviderError> {
         let short = Duration::from_millis(300);
-        download_with(url, dest, short, Duration::from_millis(10), |_, _| {}).await
+        download_with(url, dest, None, short, Duration::from_millis(10), |_, _| {}).await
     }
 
     #[tokio::test]
@@ -441,7 +516,7 @@ mod tests {
         std::fs::write(dir.join("model.gguf.part"), &file()[..120_000]).unwrap();
         let url = server(file(), vec![Serve::Rest]);
         let mut first = None;
-        download_with(&url, &dest, STALL, Duration::ZERO, |done, _| {
+        download_with(&url, &dest, None, STALL, Duration::ZERO, |done, _| {
             first.get_or_insert(done);
         })
         .await
@@ -458,7 +533,7 @@ mod tests {
         std::fs::write(dir.join("model.gguf.part"), file()).unwrap();
         let url = server(file(), vec![Serve::Rest]);
         let mut seen = Vec::new();
-        download_with(&url, &dest, STALL, Duration::ZERO, |done, total| {
+        download_with(&url, &dest, None, STALL, Duration::ZERO, |done, total| {
             seen.push((done, total));
         })
         .await
@@ -539,6 +614,69 @@ mod tests {
         let url = server(file(), vec![Serve::CutAfter(10)]);
         assert!(get(&url, &dest).await.is_err());
         assert!(!dest.exists(), "never looks complete");
+    }
+
+    #[tokio::test]
+    async fn a_verified_download_accepts_matching_sha256_and_rejects_mismatch() {
+        let dir = scratch("sha256-ok");
+        let dest = dir.join("model.gguf");
+        let data = file();
+        let ref_file = dir.join("expected.bin");
+        std::fs::write(&ref_file, &data).unwrap();
+        let expected = sha256_hex(&ref_file).unwrap();
+        let url = server(data.clone(), vec![Serve::Rest]);
+        download_with(
+            &url,
+            &dest,
+            Some(&expected),
+            Duration::from_millis(300),
+            Duration::from_millis(10),
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), data);
+
+        // Corrupt stale .part recovers when the server sends the valid file.
+        let dir_recover = scratch("sha256-recover");
+        let dest_recover = dir_recover.join("model.gguf");
+        std::fs::write(dir_recover.join("model.gguf.part"), vec![0u8; data.len()]).unwrap();
+        std::fs::write(
+            dir_recover.join("model.gguf.part.etag"),
+            format!("\"v1\"\n{}\n", data.len()),
+        )
+        .unwrap();
+        let url_recover = server(data.clone(), vec![Serve::Rest]);
+        download_with(
+            &url_recover,
+            &dest_recover,
+            Some(&expected),
+            Duration::from_millis(300),
+            Duration::from_millis(10),
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(&dest_recover).unwrap(), data);
+
+        // Persistent mismatch rejects the file and never leaves dest or .part behind.
+        let dir_bad = scratch("sha256-bad");
+        let dest_bad = dir_bad.join("model.gguf");
+        let url_bad = server(data, vec![Serve::Rest]);
+        let wrong = "0".repeat(64);
+        let err = download_with(
+            &url_bad,
+            &dest_bad,
+            Some(&wrong),
+            Duration::from_millis(300),
+            Duration::from_millis(1),
+            |_, _| {},
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("integrity check"), "{err}");
+        assert!(!dest_bad.exists());
+        assert!(!dir_bad.join("model.gguf.part").exists());
     }
 
     /// The real thing: a model from Hugging Face, cut off part way, then

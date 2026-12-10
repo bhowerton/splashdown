@@ -75,42 +75,79 @@ impl SpeechModel {
         Self::ALL.into_iter().find(|m| m.id() == id)
     }
 
-    /// The model's Hugging Face repo and file.
-    fn source(self) -> (&'static str, &'static str) {
+    /// The model's Hugging Face repo, pinned commit revision, file, and SHA-256 digest.
+    fn source(self) -> (&'static str, &'static str, &'static str, &'static str) {
         match self {
             SpeechModel::NemotronEn => (
                 "nemotron-speech-streaming-en-0.6b",
+                "7df420cc3fb915a3b334560dac712af44fc41ef5",
                 "nemotron-speech-streaming-en-0.6b-Q4_K_M.gguf",
+                "dc959ca31499b114e395c44eb4f0778968f20e5cfb03305a08a39925b2da8e1e",
             ),
             SpeechModel::Nemotron => (
                 "nemotron-3.5-asr-streaming-0.6b",
+                "53ce288f69326b415aeef030cfcb02a08a8096dd",
                 "nemotron-3.5-asr-streaming-0.6b-Q4_K_M.gguf",
+                "41c99fa5fb6f3d35f68e79adc3e755eca2232a8d921178bd647b71194792b8fd",
             ),
-            SpeechModel::ParakeetV2 => ("parakeet-tdt-0.6b-v2", "parakeet-tdt-0.6b-v2-Q4_K_M.gguf"),
-            SpeechModel::ParakeetV3 => ("parakeet-tdt-0.6b-v3", "parakeet-tdt-0.6b-v3-Q4_K_M.gguf"),
-            SpeechModel::WhisperBaseEn => ("whisper-base.en", "whisper-base.en-Q8_0.gguf"),
-            SpeechModel::WhisperSmallEn => ("whisper-small.en", "whisper-small.en-Q8_0.gguf"),
+            SpeechModel::ParakeetV2 => (
+                "parakeet-tdt-0.6b-v2",
+                "58239cf6d0ecb0af921e7936c1e5e0a8dba91dbb",
+                "parakeet-tdt-0.6b-v2-Q4_K_M.gguf",
+                "4853f9653f641d376e6f7de65d73c7a34a73677704a606727bf51acc83f999f3",
+            ),
+            SpeechModel::ParakeetV3 => (
+                "parakeet-tdt-0.6b-v3",
+                "d8d8c32cb2017c57e5307767343e97870f8a7f53",
+                "parakeet-tdt-0.6b-v3-Q4_K_M.gguf",
+                "b68557be1e3c40207fd7c4bd9d63f1d3316b963f15325bfb0cc16a8bb0ffd181",
+            ),
+            SpeechModel::WhisperBaseEn => (
+                "whisper-base.en",
+                "0dd374130837de419035c77d76440aad61ca135c",
+                "whisper-base.en-Q8_0.gguf",
+                "3b46ca40bccbf7609c68d88a36d96077a04ca7c87f2060ede06f129fac3e7652",
+            ),
+            SpeechModel::WhisperSmallEn => (
+                "whisper-small.en",
+                "ab86448a84fcc15a96a9a2216d93a8dac8427da3",
+                "whisper-small.en-Q8_0.gguf",
+                "9614e6b7fda2d26018e4f268aece8ca25a83296ea0b534169a585b740bfd71ef",
+            ),
             SpeechModel::WhisperTurbo => (
                 "whisper-large-v3-turbo",
+                "18ada752005f5fddef499256f9a458d0b37a203a",
                 "whisper-large-v3-turbo-Q5_K_M.gguf",
+                "06fc9923c09fb3ae878ea12c34d1be3ed18fad039ab14b4b045c7b6c40af56b2",
             ),
             // The 8-bit Nano is quicker on a CPU than its 4-bit file; the
             // 4-bit 2B scores the same as its 8-bit one at 60% of the size.
             SpeechModel::CohereNano => (
                 "cohere-transcribe-2.0-nano",
+                "e964315c3683c5c767418452ccce0819f455ac11",
                 "cohere-transcribe-2.0-nano-Q8_0.gguf",
+                "2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89",
             ),
-            SpeechModel::Cohere => ("cohere-transcribe-2.0", "cohere-transcribe-2.0-Q4_K_M.gguf"),
+            SpeechModel::Cohere => (
+                "cohere-transcribe-2.0",
+                "c5ee570b152bafdede71a08da15a10526d889209",
+                "cohere-transcribe-2.0-Q4_K_M.gguf",
+                "27ce7f9d9a69bf00353e8d69a17a4a79f070fad993a3e836ab76514589da8890",
+            ),
         }
     }
 
     pub fn file_name(self) -> &'static str {
-        self.source().1
+        self.source().2
+    }
+
+    pub fn sha256(self) -> &'static str {
+        self.source().3
     }
 
     pub fn url(self) -> String {
-        let (repo, file) = self.source();
-        format!("https://huggingface.co/handy-computer/{repo}-gguf/resolve/main/{file}")
+        let (repo, revision, file, _) = self.source();
+        format!("https://huggingface.co/handy-computer/{repo}-gguf/resolve/{revision}/{file}")
     }
 
     /// Approximate download size in MB, for UI.
@@ -198,7 +235,13 @@ impl SpeechModel {
         models_dir: &Path,
         progress: impl FnMut(u64, Option<u64>),
     ) -> Result<PathBuf, ProviderError> {
-        download_file(&self.url(), &self.path_in(models_dir), progress).await
+        download_verified(
+            &self.url(),
+            &self.path_in(models_dir),
+            self.sha256(),
+            progress,
+        )
+        .await
     }
 }
 
@@ -245,15 +288,33 @@ impl LocalModel {
         }
     }
 
-    pub fn url(self) -> String {
-        let repo = match self {
-            LocalModel::Qwen3_4B | LocalModel::Qwen3_4BCompact => {
-                "unsloth/Qwen3-4B-Instruct-2507-GGUF"
+    pub fn sha256(self) -> &'static str {
+        match self {
+            LocalModel::Qwen3_4B => {
+                "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597"
             }
-            LocalModel::Qwen3_1_7B => "unsloth/Qwen3-1.7B-GGUF",
+            LocalModel::Qwen3_4BCompact => {
+                "c886effc2f09e63bbf9419a8136fab49dba22a578c24885f63c5f483de75ad3e"
+            }
+            LocalModel::Qwen3_1_7B => {
+                "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897"
+            }
+        }
+    }
+
+    pub fn url(self) -> String {
+        let (repo, revision) = match self {
+            LocalModel::Qwen3_4B | LocalModel::Qwen3_4BCompact => (
+                "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+                "a06e946bb6b655725eafa393f4a9745d460374c9",
+            ),
+            LocalModel::Qwen3_1_7B => (
+                "unsloth/Qwen3-1.7B-GGUF",
+                "d7f544eead698dbd1f15126ef60b45a1e1933222",
+            ),
         };
         format!(
-            "https://huggingface.co/{repo}/resolve/main/{}",
+            "https://huggingface.co/{repo}/resolve/{revision}/{}",
             self.file_name()
         )
     }
@@ -299,7 +360,13 @@ impl LocalModel {
         models_dir: &Path,
         progress: impl FnMut(u64, Option<u64>),
     ) -> Result<PathBuf, ProviderError> {
-        download_file(&self.url(), &self.path_in(models_dir), progress).await
+        download_verified(
+            &self.url(),
+            &self.path_in(models_dir),
+            self.sha256(),
+            progress,
+        )
+        .await
     }
 }
 
@@ -312,12 +379,16 @@ pub struct Diarizer;
 impl Diarizer {
     pub const ID: &'static str = "sortformer";
     pub const FILE: &'static str = "diar_streaming_sortformer_4spk-v2.1-Q8_0.gguf";
+    const REVISION: &'static str = "60ebab3ef7cae9869be0abcde13360347e96ba03";
+    pub const SHA256: &'static str =
+        "a5dacdc650790266c7a362e54e6bf51952015487edaa606c4e11632bc32442a9";
     /// Approximate download size in MB, for UI.
     pub const APPROX_MB: u32 = 139;
 
     pub fn url() -> String {
         format!(
-            "https://huggingface.co/handy-computer/diar_streaming_sortformer_4spk-v2.1-gguf/resolve/main/{}",
+            "https://huggingface.co/handy-computer/diar_streaming_sortformer_4spk-v2.1-gguf/resolve/{}/{}",
+            Self::REVISION,
             Self::FILE
         )
     }
@@ -339,6 +410,8 @@ pub struct VoiceModel;
 impl VoiceModel {
     pub const ID: &'static str = "titanet-small";
     pub const FILE: &'static str = "nemo_en_titanet_small.onnx";
+    pub const SHA256: &'static str =
+        "ad4a1802485d8b34c722d2a9d04249662f2ece5d28a7a039063ca22f515a789e";
     /// Approximate download size in MB, for UI.
     pub const APPROX_MB: u32 = 38;
 
@@ -366,12 +439,16 @@ pub struct Embedder;
 impl Embedder {
     pub const ID: &'static str = "qwen3-embedding";
     pub const FILE: &'static str = "Qwen3-Embedding-0.6B-Q8_0.gguf";
+    const REVISION: &'static str = "370f27d7550e0def9b39c1f16d3fbaa13aa67728";
+    pub const SHA256: &'static str =
+        "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439";
     /// Approximate download size in MB, for UI.
     pub const APPROX_MB: u32 = 639;
 
     pub fn url() -> String {
         format!(
-            "https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF/resolve/main/{}",
+            "https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF/resolve/{}/{}",
+            Self::REVISION,
             Self::FILE
         )
     }
@@ -416,13 +493,31 @@ impl NaturalVoice {
     const MODEL_REVISION: &'static str = "92741c5b07d085ff840e26fea8ce43110b87852f";
     const VOICES_REPO: &'static str = "gradium/phonon-voices";
     const VOICES_REVISION: &'static str = "0ee17205f254b5abc43b266c8a0f215565c352f7";
-    /// The model's files and their sizes, the weights last but one (the
-    /// voice catalog, written last, marks the download complete).
-    const FILES: [(&'static str, u64); 4] = [
-        ("config.json", 4_634),
-        ("tokenizer.json", 277_967),
-        ("default-voice.safetensors", 256_136),
-        ("model.q8.gguf", 64_512_352),
+    const VOICES_CATALOG_SHA256: &'static str =
+        "874f34998ce581b94f2b8912aa015639f52b5fd62eba3ba11e1b64dcaed7d802";
+    /// The model's files, their sizes, and SHA-256 digests, the weights last
+    /// but one (the voice catalog, written last, marks the download complete).
+    const FILES: [(&'static str, u64, &'static str); 4] = [
+        (
+            "config.json",
+            4_634,
+            "b5d0f88353638370d94035b7d73d7d6577c0554d78f8d7ecfd40490aae39ae85",
+        ),
+        (
+            "tokenizer.json",
+            277_967,
+            "691a00068fa7b989f2f3e5ae5daa2d1a5bb319f2d5360deafcfb19a8bb6e7936",
+        ),
+        (
+            "default-voice.safetensors",
+            256_136,
+            "dc537478eaadc1a5257fcda2e3501ab81e14c111a5d95a5838f350db2afd0f1a",
+        ),
+        (
+            "model.q8.gguf",
+            64_512_352,
+            "a7d9aad2cd6dc66473f24a08bc6d2939030ef4d751ef82349361fbef3272dbae",
+        ),
     ];
     const VOICE_BYTES: u64 = 256_136;
     /// The catalog of the voices we keep.
@@ -434,7 +529,8 @@ impl NaturalVoice {
 
     pub fn is_downloaded(models_dir: &Path) -> bool {
         let dir = Self::dir_in(models_dir);
-        dir.join(Self::CATALOG).is_file() && Self::FILES.iter().all(|(f, _)| dir.join(f).is_file())
+        dir.join(Self::CATALOG).is_file()
+            && Self::FILES.iter().all(|(f, _, _)| dir.join(f).is_file())
     }
 
     /// The voices that were downloaded, British and American.
@@ -485,9 +581,10 @@ impl NaturalVoice {
         let dir = Self::dir_in(models_dir);
         std::fs::create_dir_all(dir.join("voices")).map_err(io_error)?;
         let all = dir.join("voices.all.jsonl");
-        download_file(
+        download_verified(
             &Self::url(Self::VOICES_REPO, Self::VOICES_REVISION, "voices.jsonl"),
             &all,
+            Self::VOICES_CATALOG_SHA256,
             |_, _| {},
         )
         .await?;
@@ -498,24 +595,35 @@ impl NaturalVoice {
                 "the voice list had no English voices".into(),
             ));
         }
-        let total = Self::FILES.iter().map(|(_, n)| n).sum::<u64>()
+        let total = Self::FILES.iter().map(|(_, n, _)| n).sum::<u64>()
             + Self::VOICE_BYTES * voices.len() as u64;
         let mut done = 0;
-        let files = Self::FILES
-            .iter()
-            .map(|(f, n)| (Self::url(Self::MODEL_REPO, Self::MODEL_REVISION, f), *f, *n));
+        let files = Self::FILES.iter().map(|(f, n, sha)| {
+            (
+                Self::url(Self::MODEL_REPO, Self::MODEL_REVISION, f),
+                *f,
+                *n,
+                Some(*sha),
+            )
+        });
         let voice_files = voices.iter().map(|v| {
             (
                 Self::url(Self::VOICES_REPO, Self::VOICES_REVISION, &v.filename),
                 v.filename.as_str(),
                 Self::VOICE_BYTES,
+                None,
             )
         });
-        for (url, file, size) in voice_files.chain(files) {
-            download_file(&url, &dir.join(file), |got, _| {
-                progress(done + got.min(size), Some(total))
-            })
-            .await?;
+        for (url, file, size, sha) in voice_files.chain(files) {
+            let mut on_progress = |got: u64, _| progress(done + got.min(size), Some(total));
+            match sha {
+                Some(expected) => {
+                    download_verified(&url, &dir.join(file), expected, &mut on_progress).await?;
+                }
+                None => {
+                    download_file(&url, &dir.join(file), &mut on_progress).await?;
+                }
+            }
             done += size;
         }
         let kept = voices
@@ -538,13 +646,26 @@ pub async fn download_by_id(
     if id == NaturalVoice::ID {
         NaturalVoice::download(models_dir, progress).await
     } else if id == Diarizer::ID {
-        download_file(&Diarizer::url(), &Diarizer::path_in(models_dir), progress).await
+        download_verified(
+            &Diarizer::url(),
+            &Diarizer::path_in(models_dir),
+            Diarizer::SHA256,
+            progress,
+        )
+        .await
     } else if id == Embedder::ID {
-        download_file(&Embedder::url(), &Embedder::path_in(models_dir), progress).await
+        download_verified(
+            &Embedder::url(),
+            &Embedder::path_in(models_dir),
+            Embedder::SHA256,
+            progress,
+        )
+        .await
     } else if id == VoiceModel::ID {
-        download_file(
+        download_verified(
             &VoiceModel::url(),
             &VoiceModel::path_in(models_dir),
+            VoiceModel::SHA256,
             progress,
         )
         .await
@@ -580,13 +701,33 @@ mod tests {
         assert_eq!(voices[0].gender.as_deref(), Some("female"));
     }
 
+    fn is_sha256_hex(s: &str) -> bool {
+        s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    }
+
     #[test]
     fn ids_round_trip() {
         for m in SpeechModel::ALL {
             assert_eq!(SpeechModel::from_id(m.id()), Some(m));
+            assert!(!m.url().contains("/resolve/main/"), "{}", m.url());
+            assert!(is_sha256_hex(m.sha256()), "bad sha256 for {}", m.id());
         }
         for m in LocalModel::ALL {
             assert_eq!(LocalModel::from_id(m.id()), Some(m));
+            assert!(!m.url().contains("/resolve/main/"), "{}", m.url());
+            assert!(is_sha256_hex(m.sha256()), "bad sha256 for {}", m.id());
+        }
+        for (url, sha) in [
+            (Diarizer::url(), Diarizer::SHA256),
+            (Embedder::url(), Embedder::SHA256),
+            (VoiceModel::url(), VoiceModel::SHA256),
+        ] {
+            assert!(!url.contains("/resolve/main/"), "{url}");
+            assert!(is_sha256_hex(sha), "bad sha256 {sha}");
+        }
+        assert!(is_sha256_hex(NaturalVoice::VOICES_CATALOG_SHA256));
+        for (_, _, sha) in NaturalVoice::FILES {
+            assert!(is_sha256_hex(sha), "bad sha256 {sha}");
         }
         assert_eq!(
             SpeechModel::from_id("large-v3-turbo-q5_0"),
@@ -594,7 +735,7 @@ mod tests {
         );
         assert_eq!(
             SpeechModel::NemotronEn.url(),
-            "https://huggingface.co/handy-computer/nemotron-speech-streaming-en-0.6b-gguf/resolve/main/nemotron-speech-streaming-en-0.6b-Q4_K_M.gguf"
+            "https://huggingface.co/handy-computer/nemotron-speech-streaming-en-0.6b-gguf/resolve/7df420cc3fb915a3b334560dac712af44fc41ef5/nemotron-speech-streaming-en-0.6b-Q4_K_M.gguf"
         );
     }
 }
