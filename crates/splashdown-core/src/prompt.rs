@@ -417,9 +417,13 @@ pub(crate) fn escape(text: &str, tag: &str) -> String {
         out.push_str(&rest[..at]);
         out.push('<');
         rest = &rest[at + 1..];
-        let (closing, name) = match rest.strip_prefix('/') {
-            Some(name) => (true, name),
-            None => (false, rest),
+        let after_lt = rest.trim_start_matches(|c: char| c.is_ascii_whitespace());
+        let (closing, name) = match after_lt.strip_prefix('/') {
+            Some(name) => (
+                true,
+                name.trim_start_matches(|c: char| c.is_ascii_whitespace()),
+            ),
+            None => (false, after_lt),
         };
         let len = name
             .bytes()

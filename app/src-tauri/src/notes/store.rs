@@ -238,7 +238,7 @@ impl Store {
 
     /// The file for `rel`, refusing anything outside the notes folder:
     /// absolute paths, `..`, and the `.splashdown/` folder.
-    fn resolve(&self, rel: &str) -> io::Result<PathBuf> {
+    pub(super) fn resolve(&self, rel: &str) -> io::Result<PathBuf> {
         let path = Path::new(rel);
         // Only notes: never another file that happens to be in the folder
         // (an attachment, a vault's images), which reading as a note could
@@ -254,7 +254,7 @@ impl Store {
             && path
                 .components()
                 .next()
-                .is_none_or(|c| c.as_os_str() != ATTACHMENTS_DIR);
+                .is_none_or(|c| !c.as_os_str().eq_ignore_ascii_case(ATTACHMENTS_DIR));
         if !ok {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a note"));
         }
@@ -462,13 +462,13 @@ impl Store {
         };
         std::fs::rename(&path, &target)?;
         let new_rel = self.relative(&target).expect("inside the folder");
-        let mut state = self.state();
-        for p in state.pinned.iter_mut().chain(state.last.iter_mut()) {
-            if p == rel {
-                p.clone_from(&new_rel);
+        self.update_state(|state| {
+            for p in state.pinned.iter_mut().chain(state.last.iter_mut()) {
+                if p == rel {
+                    p.clone_from(&new_rel);
+                }
             }
-        }
-        self.save_state(&state);
+        });
         self.move_versions(rel, &new_rel, &target);
         Ok(new_rel)
     }
@@ -480,12 +480,12 @@ impl Store {
         trash_context()
             .delete(&path)
             .map_err(|e| format!("Couldn't move it to the Trash: {e}"))?;
-        let mut state = self.state();
-        state.pinned.retain(|p| p != rel);
-        if state.last.as_deref() == Some(rel) {
-            state.last = None;
-        }
-        self.save_state(&state);
+        self.update_state(|state| {
+            state.pinned.retain(|p| p != rel);
+            if state.last.as_deref() == Some(rel) {
+                state.last = None;
+            }
+        });
         Ok(())
     }
 
@@ -587,11 +587,14 @@ impl Store {
 
     /// The folder `rel` ("" is the notes folder itself), refusing anything
     /// outside it, hidden, or `Attachments/`.
-    fn folder_path(&self, rel: &str) -> io::Result<PathBuf> {
+    pub(super) fn folder_path(&self, rel: &str) -> io::Result<PathBuf> {
         let ok = Path::new(rel).components().all(|c| match c {
             Component::Normal(name) => !name.to_string_lossy().starts_with('.'),
             _ => false,
-        }) && rel.split('/').next() != Some(ATTACHMENTS_DIR);
+        }) && rel
+            .split(['/', '\\'])
+            .next()
+            .is_none_or(|first| !first.eq_ignore_ascii_case(ATTACHMENTS_DIR));
         if !ok {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -599,7 +602,10 @@ impl Store {
             ));
         }
         let full = self.root.join(rel);
-        if let (Ok(real), Ok(root)) = (full.canonicalize(), self.root.canonicalize())
+        // Check the nearest existing ancestor too, so a symlinked parent
+        // cannot be traversed when creating a subfolder that doesn't exist yet.
+        let existing = full.ancestors().find(|p| p.exists()).unwrap_or(&self.root);
+        if let (Ok(real), Ok(root)) = (existing.canonicalize(), self.root.canonicalize())
             && !real.starts_with(&root)
         {
             return Err(io::Error::new(
@@ -677,13 +683,14 @@ impl Store {
         trash_context()
             .delete(&path)
             .map_err(|e| format!("Couldn't move it to the Trash: {e}"))?;
-        let mut state = self.state();
-        let inside = |p: &String| p.starts_with(&format!("{rel}/"));
-        state.pinned.retain(|p| !inside(p));
-        if state.last.as_ref().is_some_and(inside) {
-            state.last = None;
-        }
-        self.save_state(&state);
+        let prefix = format!("{rel}/");
+        self.update_state(|state| {
+            let inside = |p: &String| p.starts_with(&prefix);
+            state.pinned.retain(|p| !inside(p));
+            if state.last.as_ref().is_some_and(inside) {
+                state.last = None;
+            }
+        });
         Ok(())
     }
 
@@ -711,15 +718,16 @@ impl Store {
     /// Pins and the last note, after `from` (a note, or a folder with
     /// everything in it) became `to`.
     fn remap(&self, from: &str, to: &str, folder: bool) {
-        let mut state = self.state();
-        for p in state.pinned.iter_mut().chain(state.last.iter_mut()) {
-            if p == from {
-                *p = to.to_string();
-            } else if folder && let Some(rest) = p.strip_prefix(&format!("{from}/")) {
-                *p = format!("{to}/{rest}");
+        let prefix = format!("{from}/");
+        self.update_state(|state| {
+            for p in state.pinned.iter_mut().chain(state.last.iter_mut()) {
+                if p == from {
+                    *p = to.to_string();
+                } else if folder && let Some(rest) = p.strip_prefix(&prefix) {
+                    *p = format!("{to}/{rest}");
+                }
             }
-        }
-        self.save_state(&state);
+        });
     }
 
     // ------------------------------------------------------------ tags
@@ -762,13 +770,22 @@ impl Store {
         }
     }
 
-    pub fn set_pinned(&self, rel: &str, pinned: bool) {
+    /// Serializes read-modify-write updates to `.splashdown/state.json`.
+    fn update_state(&self, change: impl FnOnce(&mut State)) {
+        static STATE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = STATE_LOCK.locked();
         let mut state = self.state();
-        state.pinned.retain(|p| p != rel);
-        if pinned {
-            state.pinned.insert(0, rel.to_string());
-        }
+        change(&mut state);
         self.save_state(&state);
+    }
+
+    pub fn set_pinned(&self, rel: &str, pinned: bool) {
+        self.update_state(|state| {
+            state.pinned.retain(|p| p != rel);
+            if pinned {
+                state.pinned.insert(0, rel.to_string());
+            }
+        });
     }
 
     /// The note last opened or created, and when (Unix ms).
@@ -778,10 +795,10 @@ impl Store {
     }
 
     pub fn set_last(&self, rel: Option<&str>) {
-        let mut state = self.state();
-        state.last = rel.map(str::to_string);
-        state.last_at = chrono::Utc::now().timestamp_millis().max(0) as u64;
-        self.save_state(&state);
+        self.update_state(|state| {
+            state.last = rel.map(str::to_string);
+            state.last_at = chrono::Utc::now().timestamp_millis().max(0) as u64;
+        });
     }
 
     // ------------------------------------------------------------ capture

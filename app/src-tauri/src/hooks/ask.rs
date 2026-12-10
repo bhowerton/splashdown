@@ -191,7 +191,7 @@ fn put(
             Ok("Copied to the clipboard".into())
         }
         PutIn::Web => {
-            send(to, happened.event, sent(asked.name, happened, text)?)?;
+            send(app, to, happened.event, sent(asked.name, happened, text)?)?;
             Ok(format!("Sent to {}", host(to)))
         }
         PutIn::Reminders => remind(app, asked, happened, text),

@@ -55,7 +55,11 @@ pub async fn coding_agents() -> Result<serde_json::Value, String> {
 /// Sets `id` up (Claude Code and Codex through their own commands, Cursor
 /// and VS Code through their install links); what happened, or what to do.
 #[tauri::command]
-pub async fn coding_agent_install(id: String) -> Result<String, String> {
+pub async fn coding_agent_install(
+    id: String,
+    window: tauri::WebviewWindow,
+) -> Result<String, String> {
+    crate::commands::require_window(&window, &["settings"])?;
     tauri::async_runtime::spawn_blocking(move || run(&["install", &id]))
         .await
         .map_err(|e| e.to_string())?

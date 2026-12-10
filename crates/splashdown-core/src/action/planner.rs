@@ -317,8 +317,9 @@ pub fn plan(output: &str, said: &str, ctx: &PlanContext, enabled: Option<&[&str]
         && !ctx.shortcuts.is_empty()
         && best_name(name, &ctx.shortcuts).is_none()
     {
+        let allow_mine = enabled.is_none_or(|list| list.contains(&"my_action"));
         let names: Vec<String> = ctx.mine.iter().map(|m| m.name.clone()).collect();
-        plan = match best_name(name, &names) {
+        plan = match allow_mine.then(|| best_name(name, &names)).flatten() {
             Some(i) => Plan::Do(Action::MyAction {
                 name: names[i].clone(),
                 text: input.clone(),
@@ -337,10 +338,15 @@ pub fn plan(output: &str, said: &str, ctx: &PlanContext, enabled: Option<&[&str]
     let Plan::Do(action) = &plan else {
         return plan;
     };
+    if let Action::OpenWebsite { site } = action
+        && !is_safe_website(site)
+    {
+        return Plan::Invalid(format!("website {site:?} uses an unsupported scheme"));
+    }
     let said = fold(said);
     let selection = ctx.selection.as_deref().map(fold).unwrap_or_default();
     for (name, value) in action.fields() {
-        if !matches!(name, "app" | "site" | "name" | "preset") {
+        if !matches!(name, "app" | "site" | "name" | "preset" | "to") {
             continue;
         }
         let value = fold(&value);

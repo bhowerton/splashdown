@@ -370,7 +370,7 @@ fn run_after(app: &AppHandle, hook: &Hook, happened: &Happened) -> Result<Did, S
         }
         HookTarget::Web { url } => {
             let body = serde_json::to_string(happened).map_err(|e| e.to_string())?;
-            send(url, happened.event, body)?;
+            send(app, url, happened.event, body)?;
             Ok(Did::only(format!("Sent to {}", host(url))))
         }
         HookTarget::Ask { .. } => {
@@ -520,7 +520,7 @@ fn may_go_to_the_cloud(app: &AppHandle, hook: &Hook) -> bool {
     true
 }
 
-/// Shows a hook's failure for a moment.
+/// Shows a hook's failure for a moment without stalling the hooks queue.
 fn warn(text: &str) {
     let Some(ui) = UI.get() else {
         return;
@@ -530,8 +530,11 @@ fn warn(text: &str) {
         text: text.to_string(),
     });
     let shown = ui.generation();
-    std::thread::sleep(WARNING_FOR);
-    ui.hide_if_unchanged(shown);
+    let ui = ui.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(WARNING_FOR);
+        ui.hide_if_unchanged(shown);
+    });
 }
 
 // ---------------------------------------------------------------- before inserting
@@ -597,10 +600,18 @@ fn changed(hook: &Hook, happened: &Happened) -> Result<String, String> {
 
 /// Posts `body` (what happened, as JSON) to `url`, signed with the secret,
 /// trying once more if the server or network failed.
-fn send(url: &str, event: &str, body: String) -> Result<(), String> {
+pub(super) fn send(app: &AppHandle, url: &str, event: &str, body: String) -> Result<(), String> {
+    if app.state::<AppState>().settings().general.local_only
+        && !splashdown_config::is_local_url(url)
+    {
+        return Err("Local-only mode is on, so webhooks only go to this computer.".into());
+    }
     let secret = secret()?;
     let client = reqwest::Client::builder()
         .timeout(WEB_LIMIT)
+        // Never follow redirects: avoids leaking HMAC headers or bouncing into
+        // internal endpoints.
+        .redirect(reqwest::redirect::Policy::none())
         .user_agent(concat!("Splashdown/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| e.to_string())?;
@@ -660,29 +671,53 @@ fn secret_file() -> Result<PathBuf, String> {
     Ok(crate::engine::paths()?.config_dir.join(SECRET_FILE))
 }
 
+/// Serializes first-time creation / rotation of the webhook secret file.
+static SECRET_LOCK: Mutex<()> = Mutex::new(());
+
 /// The secret webhooks are signed with, made the first time it's needed.
 fn secret() -> Result<String, String> {
+    let _guard = SECRET_LOCK.locked();
     let file = secret_file()?;
     if let Ok(secret) = std::fs::read_to_string(&file)
         && !secret.trim().is_empty()
     {
         return Ok(secret.trim().to_string());
     }
-    new_secret(&file)
+    write_new_secret(&file)
 }
 
 fn new_secret(file: &std::path::Path) -> Result<String, String> {
+    let _guard = SECRET_LOCK.locked();
+    write_new_secret(file)
+}
+
+fn write_new_secret(file: &std::path::Path) -> Result<String, String> {
+    use std::io::Write;
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
     let secret = format!("sds_{}", hex(&bytes));
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    std::fs::write(file, &secret).map_err(|e| e.to_string())?;
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(file)
+            .map_err(|e| e.to_string())?;
+        f.write_all(secret.as_bytes()).map_err(|e| e.to_string())?;
+        f.sync_all().map_err(|e| e.to_string())?;
         let _ = std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600));
+    }
+    #[cfg(not(unix))]
+    {
+        let mut f = std::fs::File::create(file).map_err(|e| e.to_string())?;
+        f.write_all(secret.as_bytes()).map_err(|e| e.to_string())?;
+        f.sync_all().map_err(|e| e.to_string())?;
     }
     Ok(secret)
 }
@@ -832,7 +867,12 @@ pub fn hooks_problem(hook: Hook) -> Option<String> {
 /// Test: runs the hook now with sample text for its event; what happened.
 /// What the AI writes is shown, not put anywhere.
 #[tauri::command]
-pub async fn hooks_test(hook: Hook, app: AppHandle) -> Result<String, String> {
+pub async fn hooks_test(
+    hook: Hook,
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+) -> Result<String, String> {
+    crate::commands::require_window(&window, &["settings"])?;
     if let Some(problem) = hook.problem() {
         return Err(problem);
     }
@@ -845,7 +885,12 @@ pub async fn hooks_test(hook: Hook, app: AppHandle) -> Result<String, String> {
 /// had come; what it's running on. What it writes goes where the hook
 /// says, and is shown when it's done.
 #[tauri::command]
-pub async fn hooks_run_now(hook: Hook, app: AppHandle) -> Result<String, String> {
+pub async fn hooks_run_now(
+    hook: Hook,
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+) -> Result<String, String> {
+    crate::commands::require_window(&window, &["settings"])?;
     if let Some(problem) = hook.problem() {
         return Err(problem);
     }
@@ -907,7 +952,7 @@ fn test(app: &AppHandle, hook: &Hook) -> Result<String, String> {
         }
         (HookTarget::Web { url }, _) => {
             let body = serde_json::to_string(&happened).map_err(|e| e.to_string())?;
-            send(url, happened.event, body).map(|()| "Sent, and the server took it.".into())
+            send(app, url, happened.event, body).map(|()| "Sent, and the server took it.".into())
         }
         (HookTarget::Ask { .. }, _) => Err("That isn't something to test.".into()),
     }
@@ -979,13 +1024,15 @@ pub fn hooks_docs_page() -> Result<(), String> {
 
 /// The secret webhooks are signed with, to give to the receiving end.
 #[tauri::command]
-pub fn hooks_secret() -> Result<String, String> {
+pub fn hooks_secret(window: tauri::WebviewWindow) -> Result<String, String> {
+    crate::commands::require_window(&window, &["settings"])?;
     secret()
 }
 
 /// A new secret, after the old one was shared by mistake.
 #[tauri::command]
-pub fn hooks_new_secret() -> Result<String, String> {
+pub fn hooks_new_secret(window: tauri::WebviewWindow) -> Result<String, String> {
+    crate::commands::require_window(&window, &["settings"])?;
     new_secret(&secret_file()?)
 }
 

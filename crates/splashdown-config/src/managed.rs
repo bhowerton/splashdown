@@ -91,6 +91,8 @@ impl Managed {
         let general = &mut settings.general;
         if self.local_only {
             general.local_only = true;
+            // Local-only mode must also prevent Ask from searching the web.
+            settings.ai.ask_web_search = false;
         }
         if self.no_history {
             general.keep_history = None;
@@ -137,7 +139,9 @@ mod plists {
     pub(super) fn files(root: &Path, user: Option<&str>) -> Vec<PathBuf> {
         let name = "app.splashdown.plist";
         let mut files = vec![root.join(name)];
-        if let Some(user) = user.filter(|u| !u.is_empty() && !u.contains('/')) {
+        if let Some(user) =
+            user.filter(|u| !u.is_empty() && !u.contains(['/', '\\']) && *u != "." && *u != "..")
+        {
             files.push(root.join(user).join(name));
         }
         files

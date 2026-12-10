@@ -3,8 +3,14 @@
 
 use std::io::{Read, Write};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::{Reply, Request, read_line, to_line};
+
+/// Cap on simultaneous control-channel connections so a local client cannot
+/// exhaust OS threads or pipe handles.
+const MAX_CONNECTIONS: usize = 32;
+static ACTIVE_CONNECTIONS: AtomicUsize = AtomicUsize::new(0);
 
 /// Handles one request; may block (for `Listen`, until the user answers).
 /// Each connection runs on its own thread.
@@ -27,10 +33,43 @@ pub(crate) fn handle_connection<S: Read + Write>(
     let _ = stream.flush();
 }
 
+struct ConnGuard;
+
+impl Drop for ConnGuard {
+    fn drop(&mut self) {
+        ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+fn try_acquire_slot() -> Option<ConnGuard> {
+    let mut cur = ACTIVE_CONNECTIONS.load(Ordering::Acquire);
+    loop {
+        if cur >= MAX_CONNECTIONS {
+            return None;
+        }
+        match ACTIVE_CONNECTIONS.compare_exchange_weak(
+            cur,
+            cur + 1,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => return Some(ConnGuard),
+            Err(actual) => cur = actual,
+        }
+    }
+}
+
 fn spawn_connection(f: impl FnOnce() + Send + 'static) {
+    let Some(guard) = try_acquire_slot() else {
+        tracing::warn!("control: too many concurrent connections ({MAX_CONNECTIONS}); dropping");
+        return;
+    };
     if let Err(e) = std::thread::Builder::new()
         .name("splashdown-control-conn".into())
-        .spawn(f)
+        .spawn(move || {
+            let _guard = guard;
+            f();
+        })
     {
         tracing::warn!("control: couldn't start a connection thread: {e}");
     }
@@ -93,6 +132,8 @@ mod imp {
 
     fn handle_refused(mut stream: UnixStream) -> io::Result<()> {
         use std::io::Write;
+        // Never let a stalled peer freeze the accept loop.
+        let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
         stream.write_all(crate::to_line(&Reply::error("permission denied")).as_bytes())
     }
 
@@ -224,23 +265,85 @@ mod imp {
 #[cfg(windows)]
 mod imp {
     use std::fs::File;
-    use std::io;
+    use std::io::{self, Read, Write};
     use std::os::windows::io::{AsRawHandle, FromRawHandle, RawHandle};
     use std::ptr;
+    use std::time::{Duration, Instant};
 
     use windows_sys::Win32::Foundation::{
-        ERROR_ACCESS_DENIED, ERROR_PIPE_CONNECTED, HANDLE, INVALID_HANDLE_VALUE,
+        CloseHandle, ERROR_ACCESS_DENIED, ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE,
+        HANDLE, INVALID_HANDLE_VALUE,
+    };
+    use windows_sys::Win32::Security::{
+        ACL, ACL_REVISION, AddAccessAllowedAce, GetLengthSid, GetTokenInformation, InitializeAcl,
+        InitializeSecurityDescriptor, SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR,
+        SetSecurityDescriptorDacl, TOKEN_QUERY, TOKEN_USER, TokenUser,
     };
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_FLAG_FIRST_PIPE_INSTANCE, FlushFileBuffers, PIPE_ACCESS_DUPLEX,
     };
     use windows_sys::Win32::System::Pipes::{
         ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
-        PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+        PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT, PeekNamedPipe,
     };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
-    use super::{Handler, handle_connection, spawn_connection};
+    use super::{Handler, MAX_CONNECTIONS, handle_connection, spawn_connection};
     use crate::pipe_name;
+
+    /// A client gets this long to send its request (matching Unix).
+    const READ_TIMEOUT: Duration = Duration::from_secs(5);
+
+    /// Wraps a connected pipe handle so `Read` fails with `TimedOut` if the
+    /// client stalls without sending its request line.
+    struct TimedPipe<'a> {
+        file: &'a File,
+        deadline: Instant,
+    }
+
+    impl Read for TimedPipe<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let raw = self.file.as_raw_handle() as HANDLE;
+            loop {
+                let mut avail: u32 = 0;
+                // SAFETY: `raw` is a valid connected pipe handle owned by
+                // `self.file`; `avail` is a valid writable out-parameter.
+                let ok = unsafe {
+                    PeekNamedPipe(
+                        raw,
+                        ptr::null_mut(),
+                        0,
+                        ptr::null_mut(),
+                        &mut avail,
+                        ptr::null_mut(),
+                    )
+                };
+                if ok == 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                if avail > 0 {
+                    return (&*self.file).read(buf);
+                }
+                if Instant::now() >= self.deadline {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "client timed out sending request",
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+
+    impl Write for TimedPipe<'_> {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            (&*self.file).write(buf)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            (&*self.file).flush()
+        }
+    }
 
     /// Starts listening on the named pipe, on a thread of its own. Fails
     /// if another copy of the app already owns the pipe (`AddrInUse`, as
@@ -284,7 +387,11 @@ mod imp {
             }
             let handler = handler.clone();
             spawn_connection(move || {
-                handle_connection(&pipe, &*handler);
+                let timed = TimedPipe {
+                    file: &pipe,
+                    deadline: Instant::now() + READ_TIMEOUT,
+                };
+                handle_connection(timed, &*handler);
                 let raw = pipe.as_raw_handle() as HANDLE;
                 // SAFETY: `pipe` still owns the handle; flushing lets the
                 // client read the reply before we disconnect it.
@@ -296,6 +403,93 @@ mod imp {
         }
     }
 
+    /// Builds a `SECURITY_DESCRIPTOR` with a DACL granting access only to the
+    /// current process's user SID (no `Everyone` read access).
+    struct OwnerOnlyDacl {
+        sd: SECURITY_DESCRIPTOR,
+        _acl: Vec<u8>,
+        _token_buf: Vec<u8>,
+    }
+
+    impl OwnerOnlyDacl {
+        fn new() -> io::Result<Self> {
+            let mut token: HANDLE = ptr::null_mut();
+            // SAFETY: `GetCurrentProcess()` is a pseudo-handle; `token` is a
+            // valid out-parameter closed before returning.
+            if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let mut needed: u32 = 0;
+            // SAFETY: querying required buffer length for `TokenUser`.
+            unsafe {
+                GetTokenInformation(token, TokenUser, ptr::null_mut(), 0, &mut needed);
+            }
+            let mut token_buf = vec![0u8; needed as usize];
+            // SAFETY: `token_buf` has `needed` writable bytes.
+            let ok = unsafe {
+                GetTokenInformation(
+                    token,
+                    TokenUser,
+                    token_buf.as_mut_ptr().cast(),
+                    needed,
+                    &mut needed,
+                )
+            };
+            // SAFETY: `token` is a valid handle from `OpenProcessToken`.
+            unsafe {
+                CloseHandle(token);
+            }
+            if ok == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            // SAFETY: `GetTokenInformation(TokenUser)` filled `token_buf` with
+            // a `TOKEN_USER` struct whose `User.Sid` points inside `token_buf`.
+            let sid = unsafe { (*token_buf.as_ptr().cast::<TOKEN_USER>()).User.Sid };
+            // SAFETY: `sid` is a valid SID returned by `GetTokenInformation`.
+            let sid_len = unsafe { GetLengthSid(sid) };
+            // ACL header + ACCESS_ALLOWED_ACE header (8 bytes) + SID length.
+            let acl_len = (std::mem::size_of::<ACL>() + 8 + sid_len as usize + 3) & !3;
+            let mut acl = vec![0u8; acl_len];
+            // SAFETY: `acl` is 4-byte aligned in size and valid writable memory.
+            if unsafe { InitializeAcl(acl.as_mut_ptr().cast(), acl_len as u32, ACL_REVISION) } == 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            // SAFETY: `acl` is initialized; `sid` is valid for `_token_buf`'s life.
+            if unsafe {
+                AddAccessAllowedAce(
+                    acl.as_mut_ptr().cast(),
+                    ACL_REVISION,
+                    GENERIC_READ | GENERIC_WRITE,
+                    sid,
+                )
+            } == 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            let mut sd: SECURITY_DESCRIPTOR = unsafe { std::mem::zeroed() };
+            const SECURITY_DESCRIPTOR_REVISION: u32 = 1;
+            // SAFETY: `sd` is valid writable memory for a security descriptor.
+            if unsafe {
+                InitializeSecurityDescriptor((&raw mut sd).cast(), SECURITY_DESCRIPTOR_REVISION)
+            } == 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            // SAFETY: `sd` is initialized and `acl` stays owned by `Self`.
+            if unsafe { SetSecurityDescriptorDacl((&raw mut sd).cast(), 1, acl.as_ptr().cast(), 0) }
+                == 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(Self {
+                sd,
+                _acl: acl,
+                _token_buf: token_buf,
+            })
+        }
+    }
+
     fn create_instance(first: bool) -> io::Result<File> {
         let name: Vec<u16> = pipe_name().encode_utf16().chain(Some(0)).collect();
         let mut open_mode = PIPE_ACCESS_DUPLEX;
@@ -303,21 +497,25 @@ mod imp {
             // Fail if someone else already created the pipe.
             open_mode |= FILE_FLAG_FIRST_PIPE_INSTANCE;
         }
-        // SAFETY: `name` is NUL-terminated UTF-16 and outlives the call. A
-        // null security descriptor gives the default DACL: full access for
-        // this user, SYSTEM and administrators, read-only for everyone
-        // else, so other users can't send commands. Remote clients are
-        // refused by the pipe mode.
+        let mut dacl = OwnerOnlyDacl::new()?;
+        let sa = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: (&raw mut dacl.sd).cast(),
+            bInheritHandle: 0,
+        };
+        // SAFETY: `name` is NUL-terminated UTF-16 and `sa`/`dacl` outlive the
+        // call. The explicit DACL allows only the current user SID, and remote
+        // clients are refused by `PIPE_REJECT_REMOTE_CLIENTS`.
         let handle = unsafe {
             CreateNamedPipeW(
                 name.as_ptr(),
                 open_mode,
                 PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-                PIPE_UNLIMITED_INSTANCES,
+                MAX_CONNECTIONS as u32,
                 4096,
                 4096,
                 0,
-                ptr::null(),
+                &sa,
             )
         };
         if handle == INVALID_HANDLE_VALUE {
