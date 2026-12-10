@@ -240,20 +240,32 @@ const preview = ViewPlugin.fromClass(
       mousedown(e, view) {
         if (!(e.target instanceof HTMLInputElement) || !e.target.classList.contains("cm-task")) return false;
         e.preventDefault();
-        if (view.state.readOnly) return true;
-        // The widget replaced `[ ] `: its `[` is where it starts.
-        const at = view.posAtDOM(e.target);
-        const text = view.state.doc.sliceString(at, at + 3);
-        if (!/^\[[ xX]\]$/.test(text)) return true;
-        view.dispatch({
-          changes: { from: at + 1, to: at + 2, insert: text[1] === " " ? "x" : " " },
-          userEvent: "input.toggle",
-        });
-        return true;
+        return toggleTaskCheckbox(e.target, view);
+      },
+      change(e, view) {
+        if (!(e.target instanceof HTMLInputElement) || !e.target.classList.contains("cm-task")) return false;
+        return toggleTaskCheckbox(e.target, view);
       },
     },
   },
 );
+
+function toggleTaskCheckbox(target, view) {
+  if (view.state.readOnly) {
+    // Revert visual toggle if triggered via keyboard while read-only.
+    target.checked = !target.checked;
+    return true;
+  }
+  // The widget replaced `[ ] `: its `[` is where it starts.
+  const at = view.posAtDOM(target);
+  const text = view.state.doc.sliceString(at, at + 3);
+  if (!/^\[[ xX]\]$/.test(text)) return true;
+  view.dispatch({
+    changes: { from: at + 1, to: at + 2, insert: text[1] === " " ? "x" : " " },
+    userEvent: "input.toggle",
+  });
+  return true;
+}
 
 // ---------------------------------------------------------------- looks
 
@@ -349,9 +361,24 @@ function wrap(mark) {
  * onPaste(text) (true when it handled the paste), onTag(tag) (a #tag was
  * ⌘-clicked).
  */
+/** Indents only on list items, already-indented lines, or multi-line
+ *  selections so Tab still moves keyboard focus out of the editor elsewhere. */
+function indentIfList(run) {
+  return (view) => {
+    const sel = view.state.selection.main;
+    const fromLine = view.state.doc.lineAt(sel.from);
+    const toLine = view.state.doc.lineAt(sel.to);
+    const multiLine = fromLine.number !== toLine.number;
+    const isListOrIndented = /^(\s+[-*+]|\s*\d+\.|[-*+]|\s{2,}|\t)/.test(fromLine.text);
+    if (!multiLine && !isListOrIndented) return false;
+    return run(view);
+  };
+}
+
 export function create(parent, options = {}) {
   const readOnly = new Compartment();
   const editable = new Compartment();
+  let isReadOnly = false;
   const extensions = () => [
     history(),
     EditorView.lineWrapping,
@@ -361,8 +388,8 @@ export function create(parent, options = {}) {
     preview,
     theme,
     placeholderText(options.placeholder ?? ""),
-    readOnly.of(EditorState.readOnly.of(false)),
-    editable.of(EditorView.editable.of(true)),
+    readOnly.of(EditorState.readOnly.of(isReadOnly)),
+    editable.of(EditorView.editable.of(!isReadOnly)),
     EditorView.contentAttributes.of({
       "aria-label": options.label ?? "Note",
       spellcheck: "true",
@@ -373,8 +400,8 @@ export function create(parent, options = {}) {
         { key: "Mod-Enter", run: () => (options.onSend?.(), true) },
         { key: "Mod-b", run: wrap("**") },
         { key: "Mod-i", run: wrap("*") },
-        { key: "Tab", run: indentMore },
-        { key: "Shift-Tab", run: indentLess },
+        { key: "Tab", run: indentIfList(indentMore) },
+        { key: "Shift-Tab", run: indentIfList(indentLess) },
       ]),
     ),
     keymap.of([...markdownKeymap, ...historyKeymap, ...defaultKeymap.filter((k) => k.key !== "Mod-Enter")]),
@@ -440,10 +467,11 @@ export function create(parent, options = {}) {
       });
     },
     set readOnly(on) {
+      isReadOnly = !!on;
       view.dispatch({
         effects: [
-          readOnly.reconfigure(EditorState.readOnly.of(on)),
-          editable.reconfigure(EditorView.editable.of(!on)),
+          readOnly.reconfigure(EditorState.readOnly.of(isReadOnly)),
+          editable.reconfigure(EditorView.editable.of(!isReadOnly)),
         ],
       });
     },

@@ -8,18 +8,22 @@ let meeting = null;
 let meetingReadAt = 0;
 /** What's typed beside the meeting, waiting to be written. */
 let liveNotesTimer = null;
+let liveNotesTarget = null;
 let liveNotesSaving = Promise.resolve();
 
 function liveNotesEdited() {
   clearTimeout(liveNotesTimer);
-  liveNotesTimer = setTimeout(flushLiveNotes, LIVE_NOTES_DELAY);
+  liveNotesTarget = meeting?.note ?? current.path;
+  liveNotesTimer = setTimeout(() => flushLiveNotes(), LIVE_NOTES_DELAY);
 }
 
-function flushLiveNotes() {
+function flushLiveNotes(targetNote) {
   clearTimeout(liveNotesTimer);
   if (liveNotesTimer == null) return liveNotesSaving;
   liveNotesTimer = null;
-  const note = meeting?.note ?? current.path;
+  const note = liveNotesTarget ?? targetNote ?? meeting?.note ?? current.path;
+  liveNotesTarget = null;
+  if (!note) return liveNotesSaving;
   const text = liveEditor.text;
   liveNotesSaving = liveNotesSaving.then(() =>
     call("meeting_set_notes", { note, text }),
@@ -54,7 +58,31 @@ async function carryOn(path) {
   }
 }
 
+/** Serializes 500 ms `meeting-status` updates, keeping only the latest
+ *  pending snapshot so slow note refreshes never overlap. */
+let meetingUpdating = false;
+let meetingPending = undefined;
+
 async function showMeeting(next) {
+  if (meetingUpdating) {
+    meetingPending = next;
+    return;
+  }
+  meetingUpdating = true;
+  try {
+    let incoming = next;
+    for (;;) {
+      await applyMeeting(incoming);
+      if (meetingPending === undefined) break;
+      incoming = meetingPending;
+      meetingPending = undefined;
+    }
+  } finally {
+    meetingUpdating = false;
+  }
+}
+
+async function applyMeeting(next) {
   const before = meeting;
   meeting = next;
   // It started, or couldn't: either way the note is no longer waiting.
@@ -106,13 +134,16 @@ async function showMeeting(next) {
     if (current.path === meeting.note) render();
     else await openNote(meeting.note);
     liveEditor.focus();
-  } else if (!meeting && before && current.path === before.note) {
-    // It's done: what was typed beside it is in, and so is the summary.
-    await flushLiveNotes();
-    tab = "summary";
-    await reloadTranscript();
-    tab = parseMeeting(body).parts.some((p) => p.key === "summary") ? "summary" : "transcript";
-    render();
+  } else if (!meeting && before) {
+    // Always flush pending live notes to the meeting's own note, even if the
+    // user navigated to another note before it stopped externally.
+    await flushLiveNotes(before.note);
+    if (current.path === before.note) {
+      tab = "summary";
+      await reloadTranscript();
+      tab = parseMeeting(body).parts.some((p) => p.key === "summary") ? "summary" : "transcript";
+      render();
+    }
   } else if (current.path && current.path === meeting?.note) {
     // It grows a turn at a time; re-read it every few seconds.
     if (Date.now() - meetingReadAt > 2000) {

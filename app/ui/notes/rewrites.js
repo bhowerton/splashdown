@@ -214,8 +214,8 @@ function tokens(text) {
 
 /** The edits that turn token list `a` into `b`, as [op, token] with op
  *  "=", "-" or "+" (Myers' diff). Null when they differ too much to show
- *  usefully. */
-function diffTokens(a, b, limit = 3000) {
+ *  usefully (or are too large to diff synchronously without freezing the UI). */
+function diffTokens(a, b, limit = 800) {
   let start = 0;
   while (start < a.length && start < b.length && a[start] === b[start]) start++;
   let endA = a.length;
@@ -228,6 +228,7 @@ function diffTokens(a, b, limit = 3000) {
   const B = b.slice(start, endB);
   const n = A.length;
   const m = B.length;
+  if (n + m > 6000) return null;
   const max = n + m;
   const off = max + 1;
   const v = new Int32Array(2 * max + 3);

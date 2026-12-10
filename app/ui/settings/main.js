@@ -278,20 +278,29 @@ function collect() {
   return s;
 }
 
-async function save(settings = collect()) {
-  // Matching keys are already flagged next to them (renderHotkeyTip);
-  // saving would only be refused.
-  if (settings.hotkeys.dictation === settings.hotkeys.instruction) return;
-  try {
-    const r = await invoke("save_settings", { settings });
-    state = r.state;
-    render();
-    if (r.engine_error) toast(`Saved — but dictation isn't ready: ${r.engine_error}`, true);
-    else toast("Saved");
-  } catch (e) {
-    toast(String(e), true);
-    render();
-  }
+/** Serializes `save_settings` calls so rapid or coupled edits never overwrite
+ *  newer state with an out-of-order response. */
+let saveQueue = Promise.resolve();
+
+function save(settings) {
+  const run = async () => {
+    const payload = settings ?? collect();
+    // Matching keys are already flagged next to them (renderHotkeyTip);
+    // saving would only be refused.
+    if (payload.hotkeys.dictation === payload.hotkeys.instruction) return;
+    try {
+      const r = await invoke("save_settings", { settings: payload });
+      state = r.state;
+      render();
+      if (r.engine_error) toast(`Saved — but dictation isn't ready: ${r.engine_error}`, true);
+      else toast("Saved");
+    } catch (e) {
+      toast(String(e), true);
+      render();
+    }
+  };
+  saveQueue = saveQueue.then(run, run);
+  return saveQueue;
 }
 
 /** Re-reads everything (used after errors). Shows what went wrong if it
@@ -437,5 +446,5 @@ window.addEventListener("focus", () => {
   loadMicrophones();
   // Until setup is finished, start on the Permissions tab.
   if (!location.hash && !permissionsDone()) showTab("permissions");
-  setInterval(pollPermissions, 2000);
+  startPermissionPolling();
 })();

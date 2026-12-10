@@ -100,7 +100,7 @@ async function renderSharedWords(status) {
 async function copySharedInvite() {
   if (!sharedInvite) return false;
   try {
-    await navigator.clipboard.writeText(sharedInvite);
+    await invoke("copy_text", { text: sharedInvite });
     return true;
   } catch {
     return false;
@@ -163,7 +163,8 @@ $("shared-words-start").addEventListener("click", async () => {
 });
 
 $("shared-words-invite").addEventListener("click", async () => {
-  toast((await copySharedInvite()) ? "Invite link copied: paste it to your team" : "Couldn't copy the link", !sharedInvite);
+  const copied = await copySharedInvite();
+  toast(copied ? "Invite link copied: paste it to your team" : "Couldn't copy the link", !copied);
 });
 
 $("shared-words-edit").addEventListener("click", () => call("shared_words_edit"));
@@ -591,6 +592,8 @@ function renderHotkeyLegend(d) {
 
 // ---------------------------------------------------------------- launch at login
 
+const SPEAKERS_NOTE = $("mt-speakers-note")?.textContent ?? "";
+
 // Turning it on downloads the speaker model (once); if that fails, it goes
 // back off.
 $("mt-speakers").addEventListener("change", async (e) => {
@@ -598,12 +601,11 @@ $("mt-speakers").addEventListener("change", async (e) => {
   if (!e.target.checked) {
     if ($("mt-remember").checked) {
       $("mt-remember").checked = false;
-      $("mt-remember").dispatchEvent(new Event("change", { bubbles: true }));
+      save();
     }
     return;
   }
   const note = $("mt-speakers-note");
-  const before = note.textContent;
   const stop = await listen("model-download", (ev) => {
     if (ev.payload.id !== "sortformer" || !ev.payload.total) return;
     note.textContent = `Downloading the speaker model… ${Math.floor((ev.payload.done / ev.payload.total) * 100)}%`;
@@ -612,11 +614,11 @@ $("mt-speakers").addEventListener("change", async (e) => {
     await invoke("download_model", { id: "sortformer" });
   } catch (err) {
     e.target.checked = false;
-    e.target.dispatchEvent(new Event("change", { bubbles: true }));
+    save();
     toast(`Couldn't download the speaker model: ${err}`, true);
   } finally {
     stop();
-    note.textContent = before;
+    note.textContent = SPEAKERS_NOTE;
   }
 });
 
@@ -767,7 +769,7 @@ async function loadStyles() {
       const text = document.createElement("textarea");
       text.rows = 3;
       text.value = k.profile;
-      text.placeholder = "Sign off with “Cheers, Ben”.";
+      text.placeholder = "Sign off with “Best, Alex”.";
       text.setAttribute("aria-label", `${k.label} style`);
       text.addEventListener("change", () =>
         invoke("style_set_profile", { kind: k.kind, profile: text.value })
@@ -1104,6 +1106,8 @@ $("mt-voices-forget").addEventListener("click", async () => {
   renderVoices();
 });
 
+const REMEMBER_NOTE = $("mt-remember-note")?.textContent ?? "";
+
 // Turning it on turns on telling people apart too (it names the speakers
 // that finds), and downloads both models (once); if that fails, it goes
 // back off.
@@ -1114,7 +1118,6 @@ $("mt-remember").addEventListener("change", async (e) => {
     $("mt-speakers").dispatchEvent(new Event("change", { bubbles: true }));
   }
   const note = $("mt-remember-note");
-  const before = note.textContent;
   const stop = await listen("model-download", (ev) => {
     if (ev.payload.id !== "titanet-small" || !ev.payload.total) return;
     note.textContent = `Downloading the voice model… ${Math.floor((ev.payload.done / ev.payload.total) * 100)}%`;
@@ -1123,11 +1126,11 @@ $("mt-remember").addEventListener("change", async (e) => {
     await invoke("download_model", { id: "titanet-small" });
   } catch (err) {
     e.target.checked = false;
-    e.target.dispatchEvent(new Event("change", { bubbles: true }));
+    save();
     toast(`Couldn't download the voice model: ${err}`, true);
   } finally {
     stop();
-    note.textContent = before;
+    note.textContent = REMEMBER_NOTE;
   }
 });
 

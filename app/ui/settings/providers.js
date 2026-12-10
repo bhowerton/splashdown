@@ -683,7 +683,11 @@ function renderLocalModels() {
         showProgress(st, pct);
       } else if (m.downloaded) {
         const inUse = s.ai.provider !== "auto" ? m.id === selected : !off;
-        if (inUse || !local) st.append(badge(inUse ? "In use" : "Downloaded", "ok"));
+        if (inUse || !local) {
+          st.append(badge(inUse ? "In use" : "Downloaded", "ok"));
+        } else {
+          st.append(button("Use", () => chooseLocalModel(m.id)));
+        }
         // How fast it is here, as the setup guide measured it.
         if (inUse && s.ai.local_ms) {
           const secs = s.ai.local_ms / 1000;
@@ -692,7 +696,6 @@ function renderLocalModels() {
             ` On this computer it tidies up a dictation in about ${secs < 10 ? secs.toFixed(1) : Math.round(secs)} s${slow ? ", which is slow: a cloud key (OpenRouter, Groq, OpenAI, Anthropic or Gemini) is much quicker." : "."}`,
           );
         }
-        else st.append(button("Use", () => chooseLocalModel(m.id)));
       } else {
         st.append(button("Download", () => downloadLocalModel(m.id)));
       }
