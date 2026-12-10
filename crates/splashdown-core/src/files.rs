@@ -8,19 +8,33 @@
 
 use std::collections::HashMap;
 
-/// Rewrites file names in `text` as `@path` mentions. `files` are paths
-/// relative to the project root, with `/` separators.
+/// Rewrites file names in `text` as `@path` mentions, preserving all original
+/// whitespace (spaces, tabs, and newlines). `files` are paths relative to the
+/// project root, with `/` separators.
 pub fn tag_files(text: &str, files: &[String]) -> String {
     if files.is_empty() {
         return text.to_string();
     }
     let index = Index::new(files);
     let mut out = String::with_capacity(text.len() + 16);
-    for (i, token) in text.split(' ').enumerate() {
-        if i > 0 {
-            out.push(' ');
+    let mut cursor = 0;
+    let mut token_start = None;
+    for (idx, ch) in text.char_indices() {
+        if ch.is_whitespace() {
+            if let Some(start) = token_start.take() {
+                out.push_str(&text[cursor..start]);
+                out.push_str(&index.tag(&text[start..idx]));
+                cursor = idx;
+            }
+        } else if token_start.is_none() {
+            token_start = Some(idx);
         }
-        out.push_str(&index.tag(token));
+    }
+    if let Some(start) = token_start {
+        out.push_str(&text[cursor..start]);
+        out.push_str(&index.tag(&text[start..]));
+    } else {
+        out.push_str(&text[cursor..]);
     }
     out
 }
@@ -116,6 +130,11 @@ mod tests {
         assert_eq!(
             tag_files("Open `tauri.conf.json`", &files),
             "Open @app/src-tauri/tauri.conf.json"
+        );
+        // Newlines and tabs are preserved and don't break tagging.
+        assert_eq!(
+            tag_files("Files:\n\tchunks.rs\nsession.rs", &files),
+            "Files:\n\t@app/src-tauri/src/chunks.rs\n@app/src-tauri/src/session.rs"
         );
     }
 

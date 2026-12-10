@@ -1,9 +1,11 @@
-//! The project a coding agent works in, found from the focused window (a
-//! terminal's working folder, an editor's open file), and its files, for
-//! `@file` mentions (`splashdown_core::files`) and spelling hints.
+//! The project a coding agent or IDE works in, found from the focused window
+//! (a terminal's working folder, an editor's open file), and its files,
+//! manifest dependencies, active git branch, and code symbols — for `@file`
+//! mentions (`splashdown_core::files`) and speech-to-text / cleanup vocabulary
+//! hints.
 
 use splashdown_core::sync::Locked;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
@@ -15,15 +17,25 @@ pub struct Project {
     /// ones most likely to be mentioned, given to speech-to-text and the
     /// AI as vocabulary.
     pub recent_names: Vec<String>,
-    /// The most-used code names (`camelCase`, `snake_case`, `PascalCase`)
-    /// in the open file and the most recently changed source files.
+    /// Ranked code symbols (`camelCase`, `snake_case`, `PascalCase`,
+    /// `UPPER_SNAKE_CASE`, declared types/functions, manifest package names,
+    /// and branch tokens) — weighted toward the open file first, then recent
+    /// project files.
     pub identifiers: Vec<String>,
 }
 
-/// A listing and when it was made.
-type Listed = (Instant, Arc<Project>);
+/// Repository-wide data cached per project root; the currently open file's
+/// symbols are always extracted fresh for `document` so switching editor tabs
+/// updates vocabulary immediately.
+struct CachedRepo {
+    at: Instant,
+    files: Vec<String>,
+    recent_names: Vec<String>,
+    repo_identifiers: Vec<String>,
+    manifest_terms: Vec<String>,
+}
 
-/// A listing is reused for this long.
+/// A repository listing is reused for this long.
 const FRESH: Duration = Duration::from_secs(60);
 /// Stop listing after this many files (a huge folder isn't a project).
 const MAX_FILES: usize = 20_000;
@@ -57,25 +69,43 @@ pub fn for_document(document: &Path, allow_protected: bool) -> Option<Arc<Projec
     {
         return None;
     }
-    static CACHE: OnceLock<Mutex<HashMap<PathBuf, Listed>>> = OnceLock::new();
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, Arc<CachedRepo>>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Mutex::default);
-    if let Some((at, project)) = cache.locked().get(&root)
-        && at.elapsed() < FRESH
-    {
-        return Some(project.clone());
-    }
-    let started = Instant::now();
+    let repo = {
+        let guard = cache.locked();
+        guard.get(&root).filter(|r| r.at.elapsed() < FRESH).cloned()
+    };
+    let repo = match repo {
+        Some(r) => r,
+        None => {
+            let started = Instant::now();
+            let listed = Arc::new(list_repo(&root));
+            tracing::debug!(
+                "listed {} project files in {:?}",
+                listed.files.len(),
+                started.elapsed()
+            );
+            cache.locked().insert(root.clone(), listed.clone());
+            listed
+        }
+    };
+
     let open_file = document.is_file().then_some(document);
-    let project = Arc::new(list(&root, open_file));
-    tracing::debug!(
-        "listed {} project files in {:?}",
-        project.files.len(),
-        started.elapsed()
+    let open_idents = open_file
+        .map(|p| extract_file_identifiers(p, OPEN_FILE_IDENTIFIERS))
+        .unwrap_or_default();
+    let identifiers = merge_identifiers(
+        &open_idents,
+        &repo.manifest_terms,
+        &repo.repo_identifiers,
+        IDENTIFIERS,
     );
-    cache
-        .locked()
-        .insert(root, (Instant::now(), project.clone()));
-    Some(project)
+
+    Some(Arc::new(Project {
+        files: repo.files.clone(),
+        recent_names: repo.recent_names.clone(),
+        identifiers,
+    }))
 }
 
 /// Whether `path` is in, or is, a place macOS asks before an app may look
@@ -128,7 +158,7 @@ fn root_for(document: &Path) -> Option<PathBuf> {
     (!too_broad(start)).then(|| start.to_path_buf())
 }
 
-fn list(root: &Path, open_file: Option<&Path>) -> Project {
+fn list_repo(root: &Path) -> CachedRepo {
     let mut files = Vec::new();
     let mut recent: Vec<(SystemTime, String, PathBuf)> = Vec::new();
     let mut stack = vec![(root.to_path_buf(), 0usize)];
@@ -173,17 +203,19 @@ fn list(root: &Path, open_file: Option<&Path>) -> Project {
             break;
         }
     }
-    let sources = open_file.into_iter().map(Path::to_path_buf).chain(
-        recent
-            .into_iter()
-            .map(|(_, _, path)| path)
-            .filter(|p| is_source(p))
-            .take(SOURCE_FILES),
-    );
-    Project {
+    let sources = recent
+        .into_iter()
+        .map(|(_, _, path)| path)
+        .filter(|p| is_source(p))
+        .take(SOURCE_FILES);
+    let repo_identifiers = identifiers(sources, IDENTIFIERS);
+    let manifest_terms = manifest_and_git_terms(root);
+    CachedRepo {
+        at: Instant::now(),
         files,
         recent_names,
-        identifiers: identifiers(sources),
+        repo_identifiers,
+        manifest_terms,
     }
 }
 
@@ -191,7 +223,10 @@ fn list(root: &Path, open_file: Option<&Path>) -> Project {
 const SOURCE_FILES: usize = 8;
 /// Larger files are skipped (generated code, data).
 const MAX_SOURCE_BYTES: u64 = 256 * 1024;
-const IDENTIFIERS: usize = 40;
+const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
+const IDENTIFIERS: usize = 50;
+const OPEN_FILE_IDENTIFIERS: usize = 25;
+const MANIFEST_TERMS: usize = 16;
 const SOURCE_EXTENSIONS: &[&str] = &[
     "rs", "ts", "tsx", "js", "jsx", "mjs", "py", "go", "java", "kt", "swift", "rb", "c", "cc",
     "cpp", "h", "hpp", "cs", "php", "scala", "m", "mm", "vue", "svelte", "dart", "lua", "zig",
@@ -204,28 +239,118 @@ fn is_source(path: &Path) -> bool {
         .is_some_and(|e| SOURCE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
-/// The most frequent code names in `sources`: words with an underscore or
-/// a capital after the first letter, which plain English words don't have.
-fn identifiers(sources: impl Iterator<Item = PathBuf>) -> Vec<String> {
+fn merge_identifiers(
+    open: &[String],
+    manifest: &[String],
+    repo: &[String],
+    limit: usize,
+) -> Vec<String> {
+    let mut out = Vec::with_capacity(limit);
+    let mut seen: HashSet<String> = HashSet::new();
+    for term in open
+        .iter()
+        .chain(manifest.iter().take(MANIFEST_TERMS))
+        .chain(repo.iter())
+    {
+        if out.len() >= limit {
+            break;
+        }
+        if seen.insert(term.to_ascii_lowercase()) {
+            out.push(term.clone());
+        }
+    }
+    out
+}
+
+fn extract_file_identifiers(path: &Path, limit: usize) -> Vec<String> {
+    identifiers(std::iter::once(path.to_path_buf()), limit)
+}
+
+/// Keywords that immediately introduce a declared symbol name in common
+/// programming languages.
+const DECL_KEYWORDS: &[&str] = &[
+    "fn",
+    "struct",
+    "enum",
+    "trait",
+    "type",
+    "const",
+    "static",
+    "mod",
+    "class",
+    "interface",
+    "function",
+    "def",
+    "func",
+    "protocol",
+    "actor",
+    "record",
+    "namespace",
+];
+
+/// Generic or noise single-word names never promoted from declarations.
+const SKIP_DECL_NAMES: &[&str] = &[
+    "self", "super", "crate", "pub", "async", "mut", "let", "var", "new", "init", "main", "test",
+    "tests", "default", "from", "into", "get", "set", "run", "build", "error", "result", "value",
+    "item", "data", "name", "type", "index", "props", "state",
+];
+
+/// Extracts code symbols from `text` into `counts`, weighting declared symbols
+/// (types, functions, constants) 3x higher than incidental references.
+fn count_identifiers(text: &str, counts: &mut HashMap<String, usize>) {
+    let mut prev_was_decl = false;
+    for word in text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
+        if word.is_empty() {
+            continue;
+        }
+        if DECL_KEYWORDS.contains(&word) {
+            prev_was_decl = true;
+            continue;
+        }
+        if prev_was_decl {
+            prev_was_decl = false;
+            if looks_like_declared_symbol(word) {
+                *counts.entry(word.to_string()).or_default() += 3;
+                continue;
+            }
+        }
+        if looks_like_code_name(word) {
+            *counts.entry(word.to_string()).or_default() += 1;
+        }
+    }
+}
+
+/// The most frequent code names in `sources`: words with an underscore,
+/// mixed case, `UPPER_SNAKE_CASE` constants, or declared symbol names.
+fn identifiers(sources: impl Iterator<Item = PathBuf>, limit: usize) -> Vec<String> {
     let mut counts: HashMap<String, usize> = HashMap::new();
     for path in sources {
         let small = std::fs::metadata(&path).is_ok_and(|m| m.len() <= MAX_SOURCE_BYTES);
         let Some(text) = small.then(|| std::fs::read_to_string(&path).ok()).flatten() else {
             continue;
         };
-        for word in text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
-            if looks_like_code_name(word) {
-                *counts.entry(word.to_string()).or_default() += 1;
-            }
-        }
+        count_identifiers(&text, &mut counts);
     }
     let mut ranked: Vec<(String, usize)> = counts.into_iter().collect();
     ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     ranked
         .into_iter()
-        .take(IDENTIFIERS)
+        .take(limit)
         .map(|(word, _)| word)
         .collect()
+}
+
+fn looks_like_declared_symbol(word: &str) -> bool {
+    let trimmed = word.trim_matches('_');
+    if trimmed.len() < 4 || !trimmed.starts_with(|c: char| c.is_ascii_alphabetic()) {
+        return false;
+    }
+    if SKIP_DECL_NAMES.contains(&trimmed.to_ascii_lowercase().as_str()) {
+        return false;
+    }
+    looks_like_code_name(word)
+        || (trimmed.starts_with(|c: char| c.is_ascii_uppercase())
+            && trimmed.chars().any(|c| c.is_ascii_lowercase()))
 }
 
 fn looks_like_code_name(word: &str) -> bool {
@@ -234,12 +359,132 @@ fn looks_like_code_name(word: &str) -> bool {
         return false;
     }
     let snake = trimmed.contains('_') && trimmed.chars().any(|c| c.is_ascii_lowercase());
+    let upper_snake = trimmed.contains('_')
+        && trimmed
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+        && trimmed.bytes().filter(|&b| b.is_ascii_uppercase()).count() >= 3;
     let camel = trimmed
         .chars()
         .skip(1)
         .zip(trimmed.chars())
         .any(|(c, prev)| c.is_ascii_uppercase() && prev.is_ascii_lowercase());
-    snake || camel
+    snake || upper_snake || camel
+}
+
+/// Package, dependency, script, and active git branch names from `root`.
+fn manifest_and_git_terms(root: &Path) -> Vec<String> {
+    let mut terms = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut push = |raw: &str| {
+        let term = raw.trim().trim_matches('"').trim_matches('\'');
+        if term.len() < 3 || term.len() > 48 {
+            return;
+        }
+        if !term
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'@' | b'/' | b'.'))
+        {
+            return;
+        }
+        if seen.insert(term.to_ascii_lowercase()) {
+            terms.push(term.to_string());
+        }
+    };
+
+    // Active git branch name (zero subprocess overhead: plain .git/HEAD read).
+    if let Some(head) = read_small(&root.join(".git/HEAD"))
+        && let Some(branch) = head.trim().strip_prefix("ref: refs/heads/")
+    {
+        for part in branch.split('/') {
+            if !matches!(
+                part.to_ascii_lowercase().as_str(),
+                "main" | "master" | "dev" | "develop" | "feat" | "fix" | "chore" | "wip"
+            ) {
+                push(part);
+            }
+        }
+    }
+
+    // Cargo.toml: [package] name and dependency keys.
+    if let Some(cargo) = read_small(&root.join("Cargo.toml")) {
+        let mut section = String::new();
+        for line in cargo.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('#') || trimmed.is_empty() {
+                continue;
+            }
+            if trimmed.starts_with('[') && trimmed.ends_with(']') {
+                section = trimmed[1..trimmed.len() - 1].trim().to_string();
+                continue;
+            }
+            let Some((key, val)) = trimmed.split_once('=') else {
+                continue;
+            };
+            let key = key.trim();
+            if section == "package" && key == "name" {
+                push(val);
+            } else if section.ends_with("dependencies") {
+                push(key);
+            }
+        }
+    }
+
+    // package.json: name, dependencies, devDependencies.
+    if let Some(pkg) = read_small(&root.join("package.json"))
+        && let Ok(json) = serde_json::from_str::<serde_json::Value>(&pkg)
+    {
+        if let Some(name) = json.get("name").and_then(|v| v.as_str()) {
+            push(name);
+        }
+        for field in ["dependencies", "devDependencies"] {
+            if let Some(obj) = json.get(field).and_then(|v| v.as_object()) {
+                for key in obj.keys() {
+                    push(key);
+                }
+            }
+        }
+    }
+
+    // pyproject.toml: [project] name.
+    if let Some(py) = read_small(&root.join("pyproject.toml")) {
+        let mut in_project = false;
+        for line in py.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('[') && trimmed.ends_with(']') {
+                in_project = trimmed == "[project]" || trimmed == "[tool.poetry]";
+                continue;
+            }
+            if in_project
+                && let Some((key, val)) = trimmed.split_once('=')
+                && key.trim() == "name"
+            {
+                push(val);
+            }
+        }
+    }
+
+    // go.mod: module path last segment.
+    if let Some(gomod) = read_small(&root.join("go.mod"))
+        && let Some(line) = gomod
+            .lines()
+            .find(|l| l.trim_start().starts_with("module "))
+        && let Some(module) = line.trim().strip_prefix("module ")
+        && let Some(tail) = module.trim().rsplit('/').next()
+    {
+        push(tail);
+    }
+
+    terms.truncate(MANIFEST_TERMS);
+    terms
+}
+
+fn read_small(path: &Path) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_MANIFEST_BYTES {
+        return None;
+    }
+    std::fs::read_to_string(path).ok()
 }
 
 #[cfg(test)]
@@ -264,7 +509,7 @@ mod tests {
         }
         // From a file deep inside, the root is the repository.
         assert_eq!(root_for(&root.join("src/ui/app.tsx")), Some(root.clone()));
-        let mut files = list(&root, None).files;
+        let mut files = list_repo(&root).files;
         files.sort();
         assert_eq!(files, ["README.md", "src/main.rs", "src/ui/app.tsx"]);
         let _ = std::fs::remove_dir_all(&root);
@@ -309,10 +554,11 @@ mod tests {
     }
 
     #[test]
-    fn code_names_are_ranked_by_use() {
+    fn code_names_constants_and_declarations_are_ranked() {
         assert!(looks_like_code_name("retranscribe_history"));
         assert!(looks_like_code_name("AudioClip"));
         assert!(looks_like_code_name("presetRow"));
+        assert!(looks_like_code_name("TARGET_SAMPLE_RATE"));
         assert!(!looks_like_code_name("hello"));
         assert!(!looks_like_code_name("HTTP"));
         assert!(!looks_like_code_name("MAX"));
@@ -321,13 +567,48 @@ mod tests {
             std::env::temp_dir().join(format!("splashdown-idents-{}.rs", std::process::id()));
         std::fs::write(
             &path,
-            "fn find_pause() { find_pause(); let clip: AudioClip = x; the word }",
+            "const TARGET_SAMPLE_RATE: u32 = 16000;\nstruct Engine {}\nfn find_pause() { find_pause(); let clip: AudioClip = x; the word }",
         )
         .unwrap();
-        assert_eq!(
-            identifiers([path.clone()].into_iter()),
-            ["find_pause", "AudioClip"]
+        let found = identifiers([path.clone()].into_iter(), IDENTIFIERS);
+        assert!(found.contains(&"find_pause".to_string()), "{found:?}");
+        assert!(
+            found.contains(&"TARGET_SAMPLE_RATE".to_string()),
+            "{found:?}"
         );
+        assert!(found.contains(&"Engine".to_string()), "{found:?}");
+        assert!(found.contains(&"AudioClip".to_string()), "{found:?}");
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn switching_open_file_refreshes_symbols_and_reads_manifests() {
+        let root = std::env::temp_dir().join(format!("splashdown-ide-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join(".git/HEAD"), "ref: refs/heads/feat/warm-mic\n").unwrap();
+        std::fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname = \"splashdown-demo\"\n\n[dependencies]\ntauri = \"2\"\nreqwest = \"0.13\"\n",
+        )
+        .unwrap();
+        let file_a = root.join("src/alpha.rs");
+        let file_b = root.join("src/beta.rs");
+        std::fs::write(&file_a, "struct AlphaEngine {}\nfn alpha_dispatch() {}\n").unwrap();
+        std::fs::write(&file_b, "struct BetaScheduler {}\nfn beta_render() {}\n").unwrap();
+
+        let first = for_document(&file_a, true).unwrap();
+        assert_eq!(first.identifiers[0], "AlphaEngine");
+        assert!(first.identifiers.contains(&"splashdown-demo".to_string()));
+        assert!(first.identifiers.contains(&"warm-mic".to_string()));
+        assert!(first.identifiers.contains(&"reqwest".to_string()));
+
+        // Switching to file_b within the 60 s repo cache immediately surfaces file_b's symbols first.
+        let second = for_document(&file_b, true).unwrap();
+        assert_eq!(second.identifiers[0], "BetaScheduler");
+        assert!(second.identifiers.contains(&"beta_render".to_string()));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

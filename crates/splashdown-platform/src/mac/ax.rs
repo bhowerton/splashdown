@@ -333,14 +333,22 @@ pub(crate) fn capture_focus() -> Option<(AppInfo, FocusElement)> {
         .as_ref()
         .and_then(|w| w.string_attribute("AXTitle").ok())
         .filter(|t| !t.is_empty());
-    // Terminal reports its working folder, editors their open file.
-    let document = window.as_ref().and_then(|w| {
+    // Terminal reports its working folder, editors their open file. Fall back
+    // to AXMainWindow when AXFocusedWindow is a panel or popover without one.
+    let doc_of = |w: &AxElement| {
         let value = w.attribute("AXDocument").ok()?;
         let url = match value.downcast::<CFURL>() {
             Some(url) => url.get_string().to_string(),
             None => value.downcast::<CFString>()?.to_string(),
         };
         crate::file_url_path(&url)
+    };
+    let document = window.as_ref().and_then(doc_of).or_else(|| {
+        app_el
+            .as_ref()
+            .and_then(|a| a.element_attribute("AXMainWindow"))
+            .as_ref()
+            .and_then(doc_of)
     });
 
     let element = AxElement::system_wide()
