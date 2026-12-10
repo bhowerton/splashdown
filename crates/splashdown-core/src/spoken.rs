@@ -51,30 +51,52 @@ pub fn mark_snippets(text: &str, snippets: &[Snippet]) -> (String, Vec<usize>) {
         }
     }
 
-    let tokens: Vec<&str> = text.split_whitespace().collect();
-    if triggers.iter().all(Vec::is_empty) || tokens.is_empty() {
-        return (text.clone(), used);
+    // Split into (start, end, slice) spans so original whitespace and line
+    // breaks are preserved verbatim when triggers don't span them.
+    let spans: Vec<(usize, usize, &str)> = {
+        let mut out = Vec::new();
+        let mut start = None;
+        for (idx, ch) in text.char_indices() {
+            if ch.is_whitespace() {
+                if let Some(s) = start.take() {
+                    out.push((s, idx, &text[s..idx]));
+                }
+            } else if start.is_none() {
+                start = Some(idx);
+            }
+        }
+        if let Some(s) = start {
+            out.push((s, text.len(), &text[s..]));
+        }
+        out
+    };
+    if triggers.iter().all(Vec::is_empty) || spans.is_empty() {
+        return (text, used);
     }
 
-    let mut out: Vec<String> = Vec::with_capacity(tokens.len());
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0;
     let mut i = 0;
-    while i < tokens.len() {
+    while i < spans.len() {
         // Longest trigger first, so "my work email" beats "my work".
         let hit = triggers
             .iter()
             .enumerate()
-            .filter(|(_, t)| !t.is_empty() && t.len() <= tokens.len() - i)
+            .filter(|(_, t)| !t.is_empty() && t.len() <= spans.len() - i)
             .filter(|(_, t)| {
                 t.iter()
-                    .zip(&tokens[i..])
+                    .zip(&spans[i..])
                     // Any alphabet's capitals: a trigger said at the
                     // start of a sentence comes capitalized.
-                    .all(|(w, tok)| bare(tok).to_lowercase() == *w)
+                    .all(|(w, (_, _, tok))| bare(tok).to_lowercase() == *w)
             })
             .max_by_key(|(_, t)| t.len());
         match hit {
             Some((idx, t)) => {
-                let last = tokens[i + t.len() - 1];
+                let (first_start, _, first) = spans[i];
+                let (_, last_end, last) = spans[i + t.len() - 1];
+                out.push_str(&text[cursor..first_start]);
+                let leading: String = first.chars().take_while(|c| !c.is_alphanumeric()).collect();
                 let trailing: String = last
                     .chars()
                     .rev()
@@ -83,19 +105,22 @@ pub fn mark_snippets(text: &str, snippets: &[Snippet]) -> (String, Vec<usize>) {
                     .into_iter()
                     .rev()
                     .collect();
-                out.push(format!("{}{trailing}", placeholder(idx)));
+                out.push_str(&leading);
+                out.push_str(&placeholder(idx));
+                out.push_str(&trailing);
                 if !used.contains(&idx) {
                     used.push(idx);
                 }
+                cursor = last_end;
                 i += t.len();
             }
             None => {
-                out.push(tokens[i].to_string());
                 i += 1;
             }
         }
     }
-    (out.join(" "), used)
+    out.push_str(&text[cursor..]);
+    (out, used)
 }
 
 /// Puts the saved text back in place of placeholders. Returns `None` if a
@@ -257,6 +282,16 @@ mod tests {
         assert_eq!(mark_snippets("use my work email.", &s).0, "use [[s3]].");
         assert_eq!(mark_snippets("my emailing list", &s).0, "my emailing list");
         assert_eq!(mark_snippets("nothing here", &[]).0, "nothing here");
+        // Line breaks and leading/trailing punctuation are preserved even when
+        // snippets are configured.
+        assert_eq!(
+            mark_snippets("line one\n\nline two", &s),
+            ("line one\n\nline two".into(), vec![])
+        );
+        assert_eq!(
+            mark_snippets("reach me at (my email).\nThanks!", &s),
+            ("reach me at ([[s2]]).\nThanks!".into(), vec![1])
+        );
     }
 
     #[test]

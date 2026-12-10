@@ -98,12 +98,31 @@ impl Pipeline {
         let (head, tail) =
             futures_util::future::join(prefix.transcript, self.transcribe(clip, hints)).await;
         match (head, tail) {
-            (Ok((head, head_usage)), Ok((tail, tail_usage))) => Ok((
-                format!("{head} {tail}").trim().to_string(),
-                head_usage + tail_usage,
-            )),
-            // (The app logs the prefix's error where it ran.)
-            _ => self.transcribe(&prefix.whole, hints).await,
+            (Ok((head, head_usage)), Ok((tail, tail_usage))) => {
+                let joined = if head.is_empty() {
+                    tail
+                } else if tail.is_empty() {
+                    head
+                } else if crate::spoken::needs_space(head.chars().last(), tail.chars().next()) {
+                    format!("{head} {tail}")
+                } else {
+                    format!("{head}{tail}")
+                };
+                Ok((joined, head_usage + tail_usage))
+            }
+            // (The app logs the prefix's error where it ran.) Preserve any
+            // usage already billed before retrying the whole clip.
+            (head, tail) => {
+                let mut prior = Usage::FREE;
+                if let Ok((_, u)) = head {
+                    prior += u;
+                }
+                if let Ok((_, u)) = tail {
+                    prior += u;
+                }
+                let (text, whole_usage) = self.transcribe(&prefix.whole, hints).await?;
+                Ok((text, prior + whole_usage))
+            }
         }
     }
 

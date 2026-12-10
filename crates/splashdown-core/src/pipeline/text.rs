@@ -81,7 +81,17 @@ impl Pipeline {
             web_search: false,
             json_schema: None,
         };
-        let source = [job.content.as_str(), instruction, selection].join("\n");
+        let source = match task {
+            PromptTask::Cleanup { transcript } => transcript.to_string(),
+            PromptTask::Instruct {
+                content,
+                instruction,
+            } => format!("{content}\n{instruction}"),
+            PromptTask::Transform {
+                selection,
+                instruction,
+            } => format!("{selection}\n{instruction}"),
+        };
         // A translation is judged by its length against what it translates.
         let translated = match job.mode {
             Mode::Transform if guard::is_translation(instruction) => Some(selection),
@@ -137,21 +147,20 @@ impl Pipeline {
                     return Ok(outcome);
                 }
             }
-            let result = match rewritten {
-                Some(result) => result,
-                None => rewrite.await,
-            };
             if let Some(command) = command
                 && outcome.take_request(command)
             {
-                if let Ok(transformed) = &result {
+                if let Some(Ok(transformed)) = &rewritten {
                     outcome.add_llm_usage(transformed.usage);
                 }
                 outcome.llm_time = started.elapsed();
                 outcome.text = String::new();
                 return Ok(outcome);
             }
-            result
+            match rewritten {
+                Some(result) => result,
+                None => rewrite.await,
+            }
         } else {
             let streams =
                 matches!(job.mode, Mode::Dictate | Mode::DictateInstruct) && snippets.none();

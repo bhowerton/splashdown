@@ -2,13 +2,47 @@
 //! read from a precomputed table (~1 ms per second of 48 kHz audio), fast
 //! enough for recordings on key-up and for hour-long files.
 
+use std::collections::HashMap;
 use std::f64::consts::PI;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use splashdown_core::sync::Locked;
 
 /// Half-width of the filter in input samples at the output rate.
 const HALF_TAPS: f64 = 16.0;
 /// Filter table entries per input sample; values in between are
 /// interpolated.
 const TABLE_STEPS: f64 = 512.0;
+
+type TableCache = Mutex<HashMap<(u32, u32), (f64, Arc<Vec<f64>>)>>;
+
+/// Cached windowed-sinc table for a `(from, to)` sample-rate pair so repeated
+/// ticks (live meetings, chunker, previews) don't recompute thousands of trig
+/// entries on every call.
+fn cached_table(from: u32, to: u32) -> (f64, Arc<Vec<f64>>) {
+    static TABLES: OnceLock<TableCache> = OnceLock::new();
+    let cache = TABLES.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut map = cache.locked();
+    if let Some((hw, table)) = map.get(&(from, to)) {
+        return (*hw, table.clone());
+    }
+    let ratio = f64::from(from) / f64::from(to);
+    // Low-pass at the lower of the two Nyquist rates (slightly below, to
+    // leave room for the transition band).
+    let cutoff = (1.0 / ratio).min(1.0) * 0.95;
+    let half_width = HALF_TAPS / cutoff;
+    // The filter at |x| = i / TABLE_STEPS input samples from the center.
+    let table: Arc<Vec<f64>> = Arc::new(
+        (0..=(half_width * TABLE_STEPS).ceil() as usize + 1)
+            .map(|i| {
+                let x = i as f64 / TABLE_STEPS;
+                cutoff * sinc(cutoff * x) * blackman(x / half_width)
+            })
+            .collect(),
+    );
+    map.insert((from, to), (half_width, table.clone()));
+    (half_width, table)
+}
 
 /// Resamples mono `samples` from `from` Hz to `to` Hz.
 pub fn resample(samples: &[f32], from: u32, to: u32) -> Vec<f32> {
@@ -17,18 +51,7 @@ pub fn resample(samples: &[f32], from: u32, to: u32) -> Vec<f32> {
     }
 
     let ratio = f64::from(from) / f64::from(to);
-    // Low-pass at the lower of the two Nyquist rates (slightly below, to
-    // leave room for the transition band).
-    let cutoff = (1.0 / ratio).min(1.0) * 0.95;
-    let half_width = HALF_TAPS / cutoff;
-
-    // The filter at |x| = i / TABLE_STEPS input samples from the center.
-    let table: Vec<f64> = (0..=(half_width * TABLE_STEPS).ceil() as usize + 1)
-        .map(|i| {
-            let x = i as f64 / TABLE_STEPS;
-            cutoff * sinc(cutoff * x) * blackman(x / half_width)
-        })
-        .collect();
+    let (half_width, table) = cached_table(from, to);
     let weight = |x: f64| {
         let at = x.abs() * TABLE_STEPS;
         let i = at as usize;

@@ -108,16 +108,16 @@ impl Recorder {
         let lost = level.clone();
         let on_error = move |e: cpal::StreamError| {
             tracing::warn!("microphone stream error: {e}");
-            if matches!(e, cpal::StreamError::DeviceNotAvailable) {
-                lost.0.lost.store(true, Ordering::Relaxed);
-            }
+            // CoreAudio and WASAPI surface USB unplugs and sample-rate changes
+            // as either `DeviceNotAvailable` or `BackendSpecific`.
+            lost.0.lost.store(true, Ordering::Relaxed);
         };
 
         macro_rules! build {
             ($t:ty) => {{
                 let buffer = buffer.clone();
                 let level = level.clone();
-                let mut mixer = Mixer::new(channels);
+                let mut mixer = Mixer::new(channels).flushing_to(buffer.clone());
                 device.build_input_stream(
                     &config.clone().into(),
                     move |data: &[$t], _| {
@@ -133,8 +133,10 @@ impl Recorder {
 
         let stream = match config.sample_format() {
             SampleFormat::F32 => build!(f32),
+            SampleFormat::F64 => build!(f64),
             SampleFormat::I16 => build!(i16),
             SampleFormat::U16 => build!(u16),
+            SampleFormat::I24 => build!(cpal::I24),
             SampleFormat::I32 => build!(i32),
             other => return Err(CaptureError::UnsupportedFormat(other)),
         }
@@ -204,8 +206,21 @@ struct Mixer {
     now: Vec<f32>,
     heard: bool,
     /// Mixed audio the recorder hasn't taken yet: a reader held the buffer
-    /// when it came. It goes in, in order, with the next that gets through.
+    /// when it came. It goes in, in order, with the next that gets through
+    /// (or when the stream is dropped on `Recorder::stop`).
     waiting: Vec<f32>,
+    flush_to: Option<Arc<Mutex<Vec<f32>>>>,
+}
+
+impl Drop for Mixer {
+    fn drop(&mut self) {
+        if !self.waiting.is_empty()
+            && let Some(buffer) = &self.flush_to
+            && let Ok(mut buf) = buffer.lock()
+        {
+            buf.append(&mut self.waiting);
+        }
+    }
 }
 
 impl Mixer {
@@ -216,8 +231,15 @@ impl Mixer {
             power: vec![0.0; channels],
             now: vec![0.0; channels],
             heard: false,
-            waiting: Vec::new(),
+            // Pre-allocate so normal RT callbacks don't hit the allocator.
+            waiting: Vec::with_capacity(4096),
+            flush_to: None,
         }
+    }
+
+    fn flushing_to(mut self, buffer: Arc<Mutex<Vec<f32>>>) -> Self {
+        self.flush_to = Some(buffer);
+        self
     }
 
     /// Mixes interleaved frames down to mono onto `waiting`: the average

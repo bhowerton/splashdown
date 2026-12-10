@@ -277,6 +277,17 @@ fn has_question(source: &str) -> bool {
 fn normalize(output: &str) -> String {
     let mut s = output.trim();
 
+    // Reasoning models may prepend their hidden thinking; strip it first so
+    // echoed wrapper tags after `</think>` are stripped too. An unclosed
+    // `<think>` block (model hit max tokens mid-thought) is discarded so raw
+    // reasoning is never typed into the user's app.
+    if s.starts_with("<think>") {
+        match s.split_once("</think>") {
+            Some((_, rest)) => s = rest.trim(),
+            None => return String::new(),
+        }
+    }
+
     // Small models sometimes echo the input's tags around their answer;
     // keep only what's inside the first block.
     for tag in ["transcript", "selection", "instruction"] {
@@ -285,13 +296,6 @@ fn normalize(output: &str) -> String {
         {
             s = inner.trim();
         }
-    }
-
-    // Reasoning models may prepend their hidden thinking.
-    if s.starts_with("<think>")
-        && let Some((_, rest)) = s.split_once("</think>")
-    {
-        s = rest.trim();
     }
 
     if let Some(inner) = s.strip_prefix("```")
@@ -559,6 +563,12 @@ mod tests {
         assert_eq!(normalize("```text\nHello.\n```"), "Hello.");
         assert_eq!(normalize("```\nHello.\n```"), "Hello.");
         assert_eq!(normalize("<think>\nhmm\n</think>\n\nHello."), "Hello.");
+        assert_eq!(
+            normalize("<think>reasoning</think>\n<transcript>Hello.</transcript>"),
+            "Hello."
+        );
+        // An unclosed thinking block is discarded so raw thoughts are never typed.
+        assert_eq!(normalize("<think>still thinking without closing"), "");
         assert_eq!(
             normalize("<selection>\nHello.\n</selection>\n\nBest,\nBen"),
             "Hello."
