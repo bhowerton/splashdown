@@ -1,4 +1,4 @@
-# Builds a release installer of Splashdown for Windows (x64): an NSIS
+﻿# Builds a release installer of Splashdown for Windows (x64): an NSIS
 # setup .exe with the local-model helper inside.
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\package-win.ps1
@@ -114,8 +114,11 @@ if (-not $updater) { $configs += @("--config", '{"bundle":{"createUpdaterArtifac
 # Tauri runs signCommand on every binary it bundles and on the installer,
 # before it makes the update signature, so the two always agree.
 $signed = [bool]$env:AZURE_CLIENT_SECRET
+$signAccount = if ($env:AZURE_SIGN_ACCOUNT) { $env:AZURE_SIGN_ACCOUNT } else { "pointdynamics" }
+$signProfile = if ($env:AZURE_SIGN_PROFILE) { $env:AZURE_SIGN_PROFILE } else { "PointDynamicsPublic" }
+$signSubject = if ($env:AZURE_SIGN_SUBJECT) { $env:AZURE_SIGN_SUBJECT } else { "Point Dynamics" }
 if ($signed) {
-    $signCommand = "artifact-signing-cli -e https://eus.codesigning.azure.net -a pointdynamics -c PointDynamicsPublic -d Splashdown %1"
+    $signCommand = "artifact-signing-cli -e https://eus.codesigning.azure.net -a $signAccount -c $signProfile -d Splashdown %1"
     $signConfig = Join-Path (Get-Location) "target\tauri.sign.conf.json"
     New-Item -ItemType Directory -Force target | Out-Null
     $json = @{ bundle = @{ windows = @{ signCommand = $signCommand } } } | ConvertTo-Json -Depth 4
@@ -135,7 +138,7 @@ $version = (Get-Content -Raw app\src-tauri\tauri.conf.json | ConvertFrom-Json).v
 if ($signed) {
     # Fail rather than publish an installer that only looks signed.
     $signature = Get-AuthenticodeSignature $setup.FullName
-    if ($signature.Status -ne "Valid" -or $signature.SignerCertificate.Subject -notmatch "Point Dynamics") {
+    if ($signature.Status -ne "Valid" -or $signature.SignerCertificate.Subject -notmatch $signSubject) {
         Write-Host "error: the installer's signature is $($signature.Status) ($($signature.SignerCertificate.Subject))" -ForegroundColor Red
         exit 1
     }

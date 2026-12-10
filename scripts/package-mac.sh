@@ -185,9 +185,11 @@ EXE="$APP/Contents/MacOS/$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable
 echo
 echo "Checks:"
 echo "  architectures: $(lipo -archs "$EXE")"
-HELPER="$APP/Contents/MacOS/splashdown-llm"
-[ -x "$HELPER" ] && codesign --verify --strict "$HELPER" &&
-    echo "  local model helper: present, signed ($(lipo -archs "$HELPER"))"
+for sidecar in splashdown-llm splashdown-mcp splashdown-cli; do
+    BIN="$APP/Contents/MacOS/$sidecar"
+    [ -x "$BIN" ] && codesign --verify --strict "$BIN" &&
+        echo "  $sidecar: present, signed ($(lipo -archs "$BIN"))"
+done
 # Captured first: `grep -q` stopping early would fail the pipe under pipefail.
 links=$(otool -l "$EXE")
 weak=$(grep -A2 LC_LOAD_WEAK_DYLIB <<<"$links")

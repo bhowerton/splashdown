@@ -41,6 +41,8 @@ jobs:
           toolchain: stable
           components: rustfmt
       - run: cargo fmt --all --check
+      - name: Check UI JavaScript syntax
+        run: find app/ui -name '*.js' -print0 | xargs -0 -n1 node --check
 
   licenses:
     # Every dependency's license must be compatible with MIT/Apache-2.0
@@ -69,11 +71,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: stable
+      - name: Note the CMake version
+        id: cmake
+        shell: bash
+        run: echo "version=$(cmake --version | sed -nE '1s/.* ([0-9]+\.[0-9]+).*/\1/p')" >> "$GITHUB_OUTPUT"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # The release cache (release-cache.yml), which builds the same
           # way. Only read: that job keeps it up to date.
-          shared-key: windows-release
+          shared-key: windows-release-cmake-${{ steps.cmake.outputs.version }}
           save-if: false
           # The fast local-model helper builds outside target\ (a short
           # path; see scripts/package-win.ps1).
