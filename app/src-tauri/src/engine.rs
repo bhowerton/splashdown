@@ -17,9 +17,9 @@ use crate::session::Keys;
 
 /// Everything needed to process a recording.
 pub struct Engine {
-    pub pipeline: Pipeline,
+    pub pipeline: Arc<Pipeline>,
     /// Pipelines for presets with their own AI model, by preset id.
-    preset_pipelines: HashMap<String, Pipeline>,
+    preset_pipelines: HashMap<String, Arc<Pipeline>>,
     /// The spending limits, checked after each dictation.
     pub budget: Budget,
     /// Built over the limit: on-device models only.
@@ -91,6 +91,15 @@ impl Engine {
         self.preset_pipelines
             .get(&preset.id)
             .unwrap_or(&self.pipeline)
+    }
+
+    /// A cloneable handle to the preset's pipeline, for running background
+    /// jobs (meeting summaries, Notes rewrites, redo) off the session thread.
+    pub fn pipeline_arc_for(&self, preset: &Preset) -> Arc<Pipeline> {
+        self.preset_pipelines
+            .get(&preset.id)
+            .unwrap_or(&self.pipeline)
+            .clone()
     }
 
     /// Turns a recording into what speech-to-text gets (see
@@ -379,7 +388,10 @@ pub fn build(settings: &Settings) -> Result<Engine, String> {
                 tracing::info!("preset {}: ai: {}", preset.id, llm.name());
                 preset_pipelines.insert(
                     preset.id.clone(),
-                    Pipeline::new(stt.clone(), Some(llm)).with_actions(settings.actions.enabled),
+                    Arc::new(
+                        Pipeline::new(stt.clone(), Some(llm))
+                            .with_actions(settings.actions.enabled),
+                    ),
                 );
             }
             // Off, or nothing usable: the main pipeline.
@@ -433,9 +445,11 @@ pub fn build(settings: &Settings) -> Result<Engine, String> {
         presets,
         transforms: settings.transforms(),
         preset_pipelines,
-        pipeline: Pipeline::new(stt, llm)
-            .with_instruction_model(instruction_llm)
-            .with_actions(settings.actions.enabled),
+        pipeline: Arc::new(
+            Pipeline::new(stt, llm)
+                .with_instruction_model(instruction_llm)
+                .with_actions(settings.actions.enabled),
+        ),
         context: PromptContext {
             user_name: settings.general.user_name.clone(),
             vocabulary: vocabulary.clone(),

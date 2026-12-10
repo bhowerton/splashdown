@@ -108,20 +108,32 @@ pub fn is_transcription_model(model: &str) -> bool {
 }
 
 pub fn text_model(choice: &AiChoice, secrets: &Secrets) -> ProviderResult<Arc<dyn TextModel>> {
+    let need = |key: &Option<String>, who: &str| {
+        key.as_deref()
+            .map(str::trim)
+            .filter(|k| !k.is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| ProviderError::Unavailable(format!("{who} API key is not set")))
+    };
     let endpoint = match choice.provider {
-        AiProvider::Openai => Endpoint::openai(secrets.openai.clone().unwrap_or_default()),
-        AiProvider::Openrouter => {
-            Endpoint::openrouter(secrets.openrouter.clone().unwrap_or_default())
+        AiProvider::Openai => Endpoint::openai(need(&secrets.openai, "OpenAI")?),
+        AiProvider::Openrouter => Endpoint::openrouter(need(&secrets.openrouter, "OpenRouter")?),
+        AiProvider::Groq => Endpoint::groq(need(&secrets.groq, "Groq")?),
+        AiProvider::Gemini => Endpoint::gemini(need(&secrets.gemini, "Gemini")?),
+        AiProvider::Custom => {
+            let url = choice
+                .base_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|u| !u.is_empty())
+                .ok_or_else(|| {
+                    ProviderError::Unavailable("custom AI server URL is not set".into())
+                })?;
+            Endpoint::custom(url, secrets.custom.clone())
         }
-        AiProvider::Groq => Endpoint::groq(secrets.groq.clone().unwrap_or_default()),
-        AiProvider::Gemini => Endpoint::gemini(secrets.gemini.clone().unwrap_or_default()),
-        AiProvider::Custom => Endpoint::custom(
-            choice.base_url.clone().unwrap_or_default(),
-            secrets.custom.clone(),
-        ),
         AiProvider::Anthropic => {
             return Ok(Arc::new(crate::AnthropicModel::new(
-                Endpoint::anthropic(secrets.anthropic.clone().unwrap_or_default()),
+                Endpoint::anthropic(need(&secrets.anthropic, "Anthropic")?),
                 &choice.model,
             )));
         }

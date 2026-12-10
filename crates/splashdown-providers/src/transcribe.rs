@@ -49,24 +49,33 @@ impl SpeechToText for TranscriptionApi {
     }
 
     async fn transcribe(&self, clip: &AudioClip, hints: &SttHints) -> ProviderResult<Transcript> {
-        let file = reqwest::multipart::Part::bytes(wav_16k(clip))
-            .file_name("audio.wav")
+        let wav = wav_16k(clip);
+        let prompt = hints.prompt();
+        let lang = hints.language.clone();
+        // Validate mime once before retrying.
+        reqwest::multipart::Part::bytes(Vec::new())
             .mime_str("audio/wav")
             .map_err(|e| ProviderError::InvalidResponse(e.to_string()))?;
-        let mut form = reqwest::multipart::Form::new()
-            .part("file", file)
-            .text("model", self.model.clone())
-            .text("response_format", "json");
-        if let Some(prompt) = hints.prompt() {
-            form = form.text("prompt", prompt);
-        }
-        if let Some(lang) = &hints.language {
-            form = form.text("language", lang.clone());
-        }
 
         let json = self
             .endpoint
-            .send_json(self.endpoint.post("audio/transcriptions").multipart(form))
+            .send_json_retry(|| {
+                let file = reqwest::multipart::Part::bytes(wav.clone())
+                    .file_name("audio.wav")
+                    .mime_str("audio/wav")
+                    .expect("valid mime");
+                let mut form = reqwest::multipart::Form::new()
+                    .part("file", file)
+                    .text("model", self.model.clone())
+                    .text("response_format", "json");
+                if let Some(prompt) = &prompt {
+                    form = form.text("prompt", prompt.clone());
+                }
+                if let Some(lang) = &lang {
+                    form = form.text("language", lang.clone());
+                }
+                self.endpoint.post("audio/transcriptions").multipart(form)
+            })
             .await?;
         let text = json["text"]
             .as_str()
@@ -110,6 +119,10 @@ impl ChatAudioTranscriber {
 
     fn body(&self, wav: &[u8], hints: &SttHints) -> Value {
         let mut instruction = String::from("Transcribe this audio.");
+        if let Some(code) = hints.language.as_deref().filter(|s| !s.trim().is_empty()) {
+            let lang = splashdown_core::language::english_name(code).unwrap_or(code.trim());
+            instruction.push_str(&format!(" The audio is in {lang}."));
+        }
         if !hints.vocabulary.is_empty() {
             instruction.push_str(&format!(
                 " Preferred spellings: {}.",
@@ -173,20 +186,26 @@ impl SpeechToText for ChatAudioTranscriber {
     }
 }
 
-/// Fast speech is about 4 words a second; anything far beyond that means a
-/// chat model answered or acted on the speech instead of transcribing it
-/// (seen in the eval: told "format this as an email", Voxtral wrote one).
-const MAX_WORDS_PER_SECOND: f32 = 5.0;
-const WORD_SLACK: f32 = 8.0;
+/// Fast speech is ~4–5 words/s (or ~6–8 tokens/s in unspaced scripts like
+/// Chinese/Japanese); anything far beyond that means a chat model answered or
+/// acted on the speech instead of transcribing it (seen in the eval: told
+/// "format this as an email", Voxtral wrote one).
+const MAX_WORDS_PER_SECOND: f32 = 6.0;
+const WORD_SLACK: f32 = 10.0;
+const MAX_TOKENS_PER_SECOND: f32 = 10.0;
+const TOKEN_SLACK: f32 = 18.0;
 
 fn check_plausible_length(text: &str, clip: &AudioClip) -> ProviderResult<()> {
+    let secs = clip.duration().as_secs_f32();
     let words = text.split_whitespace().count() as f32;
-    let limit = clip.duration().as_secs_f32() * MAX_WORDS_PER_SECOND + WORD_SLACK;
-    if words > limit {
+    let word_limit = secs * MAX_WORDS_PER_SECOND + WORD_SLACK;
+    let tokens = splashdown_core::prompt::estimated_tokens(text) as f32;
+    let token_limit = secs * MAX_TOKENS_PER_SECOND + TOKEN_SLACK;
+    if words > word_limit || tokens > token_limit {
         return Err(ProviderError::InvalidResponse(format!(
-            "transcript has {words} words but the audio is only {:.1}s — \
+            "transcript is far longer than the {:.1}s audio — \
              the model likely responded to the speech instead of transcribing it",
-            clip.duration().as_secs_f32()
+            secs
         )));
     }
     Ok(())

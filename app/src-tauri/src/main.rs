@@ -101,7 +101,7 @@ fn main() {
             notes::media::SCHEME,
             |ctx, request, responder| {
                 let app = ctx.app_handle().clone();
-                std::thread::spawn(move || {
+                tauri::async_runtime::spawn_blocking(move || {
                     responder.respond(notes::media::serve(&app, &request));
                 });
             },

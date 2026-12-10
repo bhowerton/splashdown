@@ -3,11 +3,25 @@
 //! place only when whole (even while another program holds the old file
 //! open, on Windows).
 
+use std::collections::HashMap;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use splashdown_core::ProviderError;
+use splashdown_core::sync::Locked;
+
+/// Serializes concurrent downloads targeting the same destination file so two
+/// callers never write into the same `.part` file simultaneously.
+fn dest_lock(dest: &Path) -> Arc<tokio::sync::Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
+    let map = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    map.locked()
+        .entry(dest.to_path_buf())
+        .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+        .clone()
+}
 
 /// How long a download may go without receiving anything before it
 /// counts as stalled (and is tried again).
@@ -36,6 +50,8 @@ pub(super) async fn download_with(
     pause: Duration,
     mut progress: impl FnMut(u64, Option<u64>),
 ) -> Result<PathBuf, ProviderError> {
+    let lock = dest_lock(dest);
+    let _guard = lock.lock().await;
     if dest.is_file() {
         return Ok(dest.to_path_buf());
     }
@@ -227,7 +243,7 @@ pub(super) async fn fetch(
         progress(done, total);
     }
     file.flush().map_err(|e| Failed::Stop(io_error(e)))?;
-    if total.is_some_and(|t| t != done) {
+    if done == 0 || total.is_some_and(|t| t != done) {
         return Err(again("the download was cut off".into()));
     }
     Ok(())

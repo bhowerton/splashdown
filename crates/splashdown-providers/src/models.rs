@@ -454,7 +454,7 @@ impl NaturalVoice {
             .filter(|v| {
                 v.language == "en"
                     && matches!(v.locale.as_str(), "en-us" | "en-gb")
-                    && !v.filename.contains("..")
+                    && is_safe_relative_path(&v.filename)
             })
             .collect()
     }
@@ -462,7 +462,20 @@ impl NaturalVoice {
     fn url(repo: &str, revision: &str, file: &str) -> String {
         format!("https://huggingface.co/{repo}/resolve/{revision}/{file}")
     }
+}
 
+/// Ensures a catalog filename is a clean relative path (no `..`, root, drive
+/// prefix, or backslashes) so joining it onto a local folder cannot escape.
+fn is_safe_relative_path(name: &str) -> bool {
+    !name.is_empty()
+        && !name.contains('\\')
+        && !name.starts_with('/')
+        && Path::new(name)
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
+}
+
+impl NaturalVoice {
     /// Downloads the model and its voices into `models_dir`. `progress`
     /// receives `(downloaded_bytes, total_bytes)` across all the files.
     pub async fn download(

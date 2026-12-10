@@ -663,19 +663,34 @@ impl Controller {
                     self.show_setup_needed();
                     self.update_status();
                 }
-                Ok(Msg::Redo(r)) => {
-                    let result = self.redo(&r);
-                    let _ = r.reply.send(result);
-                }
+                Ok(Msg::Redo(r)) => match self.prepare_redo(&r) {
+                    Ok(job) => {
+                        let reply = r.reply;
+                        tauri::async_runtime::spawn(async move {
+                            let _ = reply.send(job.run().await);
+                        });
+                    }
+                    Err(e) => {
+                        let _ = r.reply.send(Err(e));
+                    }
+                },
                 Ok(Msg::Control(request, reply)) => self.control(request, reply),
                 Ok(Msg::PresetShortcut(id)) => self.preset_shortcut(&id),
                 Ok(Msg::UndoAiEdit) => self.undo_ai_edit(),
                 Ok(Msg::RetryLast) => self.retry_last(),
                 Ok(Msg::Transform(t)) => {
-                    let result = self
-                        .run_transform(&t.id, &t.text, t.extra.as_deref())
-                        .map(|(_, out)| out);
-                    let _ = t.reply.send(result);
+                    match self.prepare_transform(&t.id, &t.text, t.extra.as_deref()) {
+                        Ok(job) => {
+                            let reply = t.reply;
+                            tauri::async_runtime::spawn(async move {
+                                let result = job.run().await.map(|(_, out)| out);
+                                let _ = reply.send(result);
+                            });
+                        }
+                        Err(e) => {
+                            let _ = t.reply.send(Err(e));
+                        }
+                    }
                 }
                 Ok(Msg::TransformShortcut(id)) => self.transform_shortcut(&id),
                 Ok(Msg::Translate) => self.translate_shortcut(),
