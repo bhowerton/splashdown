@@ -88,8 +88,18 @@ pub async fn fetch_model(
     let Some(already) = here(&dir) else {
         return Err("Unknown model.".into());
     };
-    if already {
-        return Ok(());
+    if already && id == splashdown_providers::NaturalVoice::ID {
+        // The local filtered voice list is produced by the downloader.
+        // Avoid refetching its source catalog just to check the weights.
+        let models_dir = dir.clone();
+        if tokio::task::spawn_blocking(move || {
+            splashdown_providers::NaturalVoice::verify(&models_dir)
+        })
+        .await
+        .is_ok_and(|result| result.is_ok())
+        {
+            return Ok(());
+        }
     }
     if std::fs::create_dir_all(&dir).is_ok() {
         splashdown_platform::exclude_from_backup(&dir);

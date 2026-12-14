@@ -11,6 +11,40 @@ use splashdown_core::ProviderError;
 use crate::download::*;
 pub use crate::download::{in_use, rename_patiently};
 
+/// Catalog files in the managed directory have pinned digests. A custom
+/// GGUF outside that directory may legitimately have the same filename.
+pub(crate) fn verify_managed(path: &Path) -> Result<(), ProviderError> {
+    let Some(dir) = splashdown_config::Paths::resolve().map(|p| p.models_dir) else {
+        return Ok(());
+    };
+    if path.parent() != Some(dir.as_path()) {
+        return Ok(());
+    }
+    let name = path
+        .file_name()
+        .and_then(|v| v.to_str())
+        .unwrap_or_default();
+    let hashes = SpeechModel::ALL
+        .into_iter()
+        .map(|m| (m.file_name(), m.sha256()))
+        .chain(
+            LocalModel::ALL
+                .into_iter()
+                .map(|m| (m.file_name(), m.sha256())),
+        )
+        .chain([
+            (Diarizer::FILE, Diarizer::SHA256),
+            (Embedder::FILE, Embedder::SHA256),
+            (VoiceModel::FILE, VoiceModel::SHA256),
+        ]);
+    for (file, sha) in hashes {
+        if name == file {
+            return verify_existing(path, sha);
+        }
+    }
+    Ok(())
+}
+
 /// Local speech-to-text models, run by transcribe.cpp.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpeechModel {
@@ -225,7 +259,7 @@ impl SpeechModel {
 
     /// Whether the model is already downloaded to `models_dir`.
     pub fn is_downloaded(self, models_dir: &Path) -> bool {
-        self.path_in(models_dir).is_file()
+        available(&self.path_in(models_dir), self.sha256())
     }
 
     /// Downloads the model into `models_dir`. `progress` receives
@@ -352,7 +386,7 @@ impl LocalModel {
     }
 
     pub fn is_downloaded(self, models_dir: &Path) -> bool {
-        self.path_in(models_dir).is_file()
+        available(&self.path_in(models_dir), self.sha256())
     }
 
     pub async fn download(
@@ -398,7 +432,7 @@ impl Diarizer {
     }
 
     pub fn is_downloaded(models_dir: &Path) -> bool {
-        Self::path_in(models_dir).is_file()
+        available(&Self::path_in(models_dir), Self::SHA256)
     }
 }
 
@@ -427,7 +461,7 @@ impl VoiceModel {
     }
 
     pub fn is_downloaded(models_dir: &Path) -> bool {
-        Self::path_in(models_dir).is_file()
+        available(&Self::path_in(models_dir), Self::SHA256)
     }
 }
 
@@ -458,7 +492,7 @@ impl Embedder {
     }
 
     pub fn is_downloaded(models_dir: &Path) -> bool {
-        Self::path_in(models_dir).is_file()
+        available(&Self::path_in(models_dir), Self::SHA256)
     }
 }
 
@@ -530,7 +564,17 @@ impl NaturalVoice {
     pub fn is_downloaded(models_dir: &Path) -> bool {
         let dir = Self::dir_in(models_dir);
         dir.join(Self::CATALOG).is_file()
-            && Self::FILES.iter().all(|(f, _, _)| dir.join(f).is_file())
+            && Self::FILES
+                .iter()
+                .all(|(f, _, sha)| available(&dir.join(f), sha))
+    }
+
+    pub fn verify(models_dir: &Path) -> Result<(), ProviderError> {
+        let dir = Self::dir_in(models_dir);
+        for (file, _, sha) in Self::FILES {
+            verify_existing(&dir.join(file), sha)?;
+        }
+        Ok(())
     }
 
     /// The voices that were downloaded, British and American.

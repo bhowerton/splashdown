@@ -298,6 +298,7 @@ impl Helper {
         if cancelled() {
             return Err(ProviderError::Unavailable("Canceled".into()));
         }
+        crate::models::verify_managed(request.target().0)?;
         let line = serde_json::to_string(request)
             .map_err(|e| ProviderError::InvalidResponse(e.to_string()))?;
         let mut attempt = 0;

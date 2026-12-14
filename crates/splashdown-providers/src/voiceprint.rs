@@ -36,6 +36,7 @@ impl Voiceprinter {
 impl Voiceprinter {
     /// Loads the model at `path` (`models::VoiceModel`).
     pub fn load(path: &Path) -> Result<Self, String> {
+        crate::models::verify_managed(path).map_err(|e| e.to_string())?;
         let config = SpeakerEmbeddingExtractorConfig {
             model: Some(path.to_string_lossy().into_owned()),
             num_threads: 2,

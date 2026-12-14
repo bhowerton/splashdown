@@ -74,7 +74,13 @@ pub(super) async fn download_with(
     let lock = dest_lock(dest);
     let _guard = lock.lock().await;
     if dest.is_file() {
-        return Ok(dest.to_path_buf());
+        // Leave the old file in place until a replacement passes verification.
+        match expected_sha256 {
+            Some(sha) if verify_existing_async(dest, sha).await.is_err() => {
+                tracing::warn!("Cached model failed verification, downloading a replacement");
+            }
+            _ => return Ok(dest.to_path_buf()),
+        }
     }
     if let Some(dir) = dest.parent() {
         std::fs::create_dir_all(dir).map_err(io_error)?;
@@ -119,6 +125,96 @@ pub(super) async fn download_with(
     rename(&part, dest).await?;
     let _ = std::fs::remove_file(tag_file(&part));
     Ok(dest.to_path_buf())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    size: u64,
+    modified: std::time::SystemTime,
+    #[cfg(unix)]
+    inode: u64,
+    #[cfg(unix)]
+    changed: (i64, i64),
+}
+
+fn stamp(path: &Path) -> std::io::Result<Stamp> {
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+    let meta = path.metadata()?;
+    Ok(Stamp {
+        size: meta.len(),
+        modified: meta.modified()?,
+        #[cfg(unix)]
+        inode: meta.ino(),
+        #[cfg(unix)]
+        changed: (meta.ctime(), meta.ctime_nsec()),
+    })
+}
+
+struct Checked {
+    stamp: Stamp,
+    digest: String,
+}
+
+fn checks() -> &'static Mutex<HashMap<PathBuf, Checked>> {
+    static CHECKS: OnceLock<Mutex<HashMap<PathBuf, Checked>>> = OnceLock::new();
+    CHECKS.get_or_init(Mutex::default)
+}
+
+/// Status polling does no hashing. A known bad model becomes downloadable
+/// again. Verify the actual bytes on first use and after file changes.
+pub(super) fn available(path: &Path, expected: &str) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    let Ok(stamp) = stamp(path) else { return false };
+    checks()
+        .locked()
+        .get(path)
+        .is_none_or(|c| c.stamp != stamp || c.digest.eq_ignore_ascii_case(expected))
+}
+
+pub(super) fn verify_existing(path: &Path, expected: &str) -> Result<(), ProviderError> {
+    let read_error = |e| ProviderError::Unavailable(format!("Couldn't verify model: {e}"));
+    let before = stamp(path).map_err(read_error)?;
+    let cached = checks()
+        .locked()
+        .get(path)
+        .is_some_and(|c| c.stamp == before);
+    if !cached {
+        let digest = sha256_hex(path).map_err(read_error)?;
+        if stamp(path).map_err(read_error)? != before {
+            return Err(ProviderError::Unavailable(
+                "Model changed while being verified. Try again.".into(),
+            ));
+        }
+        checks().locked().insert(
+            path.to_path_buf(),
+            Checked {
+                stamp: before,
+                digest,
+            },
+        );
+    }
+    if !checks()
+        .locked()
+        .get(path)
+        .is_some_and(|c| c.stamp == before && c.digest.eq_ignore_ascii_case(expected))
+    {
+        return Err(ProviderError::Unavailable(format!(
+            "Model {} failed its integrity check. Download it again in Settings.",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
+async fn verify_existing_async(path: &Path, expected: &str) -> Result<(), ProviderError> {
+    let path = path.to_path_buf();
+    let expected = expected.to_owned();
+    tokio::task::spawn_blocking(move || verify_existing(&path, &expected))
+        .await
+        .map_err(|e| ProviderError::Unavailable(e.to_string()))?
 }
 
 async fn verify_sha256(path: &Path, expected: &str) -> Result<(), ProviderError> {
@@ -478,6 +574,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[tokio::test]
+    async fn cached_files_are_verified_again_after_replacement() {
+        let dir = scratch("verify-existing");
+        let path = dir.join("model.gguf");
+        std::fs::write(&path, "original").unwrap();
+        let digest = sha256_hex(&path).unwrap();
+        download_verified("unused", &path, &digest, |_, _| {})
+            .await
+            .unwrap();
+        assert!(available(&path, &digest));
+        std::fs::write(&path, "broken").unwrap();
+        assert!(verify_existing(&path, &digest).is_err());
+        assert!(!available(&path, &digest));
+        std::fs::write(&path, "original").unwrap();
+        verify_existing(&path, &digest).unwrap();
+        assert!(available(&path, &digest));
+        assert!(verify_existing(&path, "different revision").is_err());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     fn file() -> Vec<u8> {

@@ -124,6 +124,7 @@ impl Loaded {
 }
 
 fn open(path: &Path, cpu: bool) -> ProviderResult<Model> {
+    crate::models::verify_managed(path)?;
     // Before anything in the library runs.
     if !crate::speech_library_runs_here() {
         return Err(ProviderError::Unavailable(
