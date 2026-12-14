@@ -16,6 +16,8 @@ pub struct PromptContext {
     pub vocabulary: Vec<String>,
     /// Saved snippets, expanded when their trigger is spoken.
     pub snippets: Vec<crate::spoken::Snippet>,
+    /// The recording supplied only templates explicitly using the selection.
+    pub selection_templates: bool,
     /// Set by the pipeline when the text contains snippet placeholders.
     pub has_placeholders: bool,
     /// Text already in the field around the cursor (presets with field

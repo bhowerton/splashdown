@@ -177,6 +177,7 @@ impl Controller {
                     .clone()
                     .filter(|_| active.preset.clipboard_context),
                 earlier,
+                selection_templates: mode == Mode::Transform,
                 snippets,
                 ..prompt_context(
                     &engine.context,

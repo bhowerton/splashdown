@@ -93,8 +93,13 @@ impl Controller {
         let mut context = engine.context.clone();
         context.preset_instructions = preset.ai_instructions();
         context.cleanup = preset.cleanup.unwrap_or_default();
+        let (at, app) = r
+            .source
+            .as_ref()
+            .map(|(at, name)| (*at, name.as_deref()))
+            .unwrap_or_else(|| (crate::history::Entry::now_ms(), None));
         context.snippets =
-            crate::replacements::fill_in(&context.snippets, chrono::Local::now(), None);
+            crate::replacements::replay(&context.snippets, at, app, context.user_name.as_deref());
         // A translating preset turns plain dictation into an instruction.
         let instruction = r
             .instruction
@@ -648,10 +653,11 @@ impl Controller {
             instruction_speech: instruction,
             selection: None,
             context: PromptContext {
-                snippets: crate::replacements::fill_in(
+                snippets: crate::replacements::replay(
                     &engine.context.snippets,
-                    chrono::Local::now(),
-                    None,
+                    kept.at,
+                    kept.app.as_deref(),
+                    engine.context.user_name.as_deref(),
                 ),
                 ..prompt_context(&engine.context, app_name, &preset, None)
             },

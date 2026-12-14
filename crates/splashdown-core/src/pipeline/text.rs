@@ -40,6 +40,24 @@ impl Pipeline {
             Mode::Transform => job.instruction.clone().unwrap_or_default(),
             _ => job.content.clone(),
         };
+        // A selected-text template must be the entire spoken instruction.
+        // Resolve it locally, without sending the selection to the text model.
+        if job.mode == Mode::Transform
+            && job.context.selection_templates
+            && !job.context.saved_instruction
+            && job.selection.as_ref().is_some_and(|s| !s.is_empty())
+        {
+            let saved = &job.context.snippets;
+            let (marked, used) = spoken::mark_snippets(&raw, saved);
+            if let [index] = used.as_slice()
+                && marked
+                    .trim()
+                    .trim_end_matches(['.', ',', '!', '?', '。', '！', '？'])
+                    == spoken::placeholder(*index)
+            {
+                return Ok(Outcome::start(&job, raw, saved[*index].text.clone()));
+            }
+        }
         let snippets = Snippets::mark(&mut job);
         let mut outcome = Outcome::start(&job, raw, snippets.expanded.clone());
 
