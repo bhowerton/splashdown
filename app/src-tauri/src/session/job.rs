@@ -101,17 +101,17 @@ impl Controller {
         let chunks = active
             .chunker
             .take()
-            .filter(|_| matches!(mode, Mode::Dictate | Mode::Raw))
-            .and_then(|c| c.finish(whole.clone()));
+            .filter(|c| c.has_pieces() && matches!(mode, Mode::Dictate | Mode::Raw));
         let (speech, prefix) = match chunks {
-            Some((prefix, cut)) => {
+            Some(chunker) => {
+                let (prefix, cut) = chunker.finish(whole);
                 let tail = AudioClip::new(
                     speech.samples.get(cut..).unwrap_or_default().to_vec(),
                     speech.sample_rate,
                 );
                 let tail = engine
                     .prepare_audio(&tail)
-                    .unwrap_or_else(|| AudioClip::new(Vec::new(), whole.sample_rate));
+                    .unwrap_or_else(|| AudioClip::new(Vec::new(), prefix.whole.sample_rate));
                 (tail, Some(prefix))
             }
             None => (whole, None),

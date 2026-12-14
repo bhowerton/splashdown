@@ -10,7 +10,7 @@ use splashdown_core::{AudioClip, SpeechToText, SttHints};
 
 /// Only the end of a long recording is previewed, which keeps each pass
 /// fast; the overlay shows the tail anyway.
-const MAX_SECONDS: usize = 20;
+pub(crate) const MAX_SECONDS: usize = 20;
 
 pub struct Job {
     pub session: u64,

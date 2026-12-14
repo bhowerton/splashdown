@@ -22,7 +22,7 @@ enum Command {
     Start(Vec<String>, Sender<Result<(Level, Option<String>), String>>),
     /// Return what's been recorded so far and keep recording.
     Take(Sender<AudioClip>),
-    /// Copy what's been recorded so far, leaving it in place.
+    /// Copy only the preview window, leaving the full recording in place.
     Snapshot(Sender<AudioClip>),
     Stop(Sender<AudioClip>),
     /// Copy what's been recorded from a sample on, leaving it in place.
@@ -78,7 +78,34 @@ impl AudioWorker {
                     }
                 };
 
-                for cmd in rx {
+                loop {
+                    // A healthy stream can still be the wrong device after a dock
+                    // connects. Refresh only during standby, never on the hotkey.
+                    let cmd = if warm.is_some() && recorder.is_none() {
+                        match rx.recv_timeout(Duration::from_secs(2)) {
+                            Ok(cmd) => cmd,
+                            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                            Err(mpsc::RecvTimeoutError::Timeout) => {
+                                let wanted = splashdown_audio::devices::resolve(
+                                    &warm_preferred,
+                                    &splashdown_audio::devices::inputs(),
+                                );
+                                if warm
+                                    .as_ref()
+                                    .is_some_and(|w| w.recorder.level().lost() || w.name != wanted)
+                                {
+                                    drop(warm.take());
+                                    warm = open_warm(&warm_preferred);
+                                }
+                                continue;
+                            }
+                        }
+                    } else if let Ok(cmd) = rx.recv() {
+                        cmd
+                    } else {
+                        break;
+                    };
+
                     match cmd {
                         Command::SetWarm(enabled, preferred) => {
                             warm_enabled = enabled;
@@ -154,7 +181,7 @@ impl AudioWorker {
                         Command::Snapshot(reply) => {
                             let clip = recorder
                                 .as_ref()
-                                .map(Recorder::snapshot)
+                                .map(|r| r.tail(crate::preview::MAX_SECONDS))
                                 .unwrap_or_else(empty_clip);
                             let _ = reply.send(clip);
                         }

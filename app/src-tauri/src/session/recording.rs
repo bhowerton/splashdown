@@ -233,10 +233,15 @@ impl Controller {
             .as_ref()
             .map(|e| e.microphones.clone())
             .unwrap_or_default();
+        let mic_start = Instant::now();
         let (level, microphone) = match self.audio.start(microphones) {
             Ok(level) => level,
             Err(e) => return self.refuse(&format!("Microphone unavailable: {e}")),
         };
+        tracing::debug!(
+            mic_ready_us = mic_start.elapsed().as_micros() as u64,
+            "dictation latency"
+        );
 
         if let Ok(e) = &self.engine
             && e.sounds

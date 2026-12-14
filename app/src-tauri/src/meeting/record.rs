@@ -398,6 +398,12 @@ pub(super) fn record(
                 });
                 crate::notes::open(app);
             }
+            if asked.is_none()
+                && (you.dropped_samples() > 0
+                    || them.as_ref().is_some_and(|t| t.dropped_samples() > 0))
+            {
+                status.warning = Some("Some audio was lost. The transcript may have gaps.".into());
+            }
             show(app, Some(&status));
 
             // In the note's time: a note carried on is further along than

@@ -64,9 +64,15 @@ pub struct Level(Arc<LevelInner>);
 struct LevelInner {
     rms: AtomicU32,
     lost: AtomicBool,
+    dropped: AtomicUsize,
 }
 
 impl Level {
+    /// Samples lost to ring overflow since capture began.
+    pub fn dropped_samples(&self) -> usize {
+        self.0.dropped.load(Ordering::Relaxed)
+    }
+
     pub fn get(&self) -> f32 {
         f32::from_bits(self.0.rms.load(Ordering::Relaxed))
     }
@@ -125,6 +131,7 @@ impl SpscProducer {
             ring: &self.0,
             write,
             limit: read.wrapping_add(cap),
+            dropped: 0,
         }
     }
 }
@@ -133,12 +140,14 @@ struct RingWriter<'a> {
     ring: &'a SpscRing,
     write: usize,
     limit: usize,
+    dropped: usize,
 }
 
 impl RingWriter<'_> {
     #[inline]
     fn push(&mut self, sample: f32) {
         if self.write == self.limit {
+            self.dropped += 1;
             // Ring is full: never block or allocate on the real-time thread.
             return;
         }
@@ -348,12 +357,12 @@ impl Recorder {
                 }
                 guard.drain();
             })
-            .ok();
+            .map_err(|e| CaptureError::Device(format!("Couldn't start audio capture: {e}")))?;
 
         Ok(Self {
             stream: Some(stream),
             state,
-            drainer,
+            drainer: Some(drainer),
             sample_rate,
             level,
         })
@@ -370,11 +379,12 @@ impl Recorder {
         let mut guard = self.state.0.lock().unwrap_or_else(|e| e.into_inner());
         let s = &mut *guard;
         s.drain();
+        self.level.0.dropped.store(0, Ordering::Relaxed);
         s.buffer.clear();
         let cap = s.buffer.capacity();
         let target_cap = self.sample_rate as usize * 30;
         if cap < target_cap {
-            s.buffer.reserve(target_cap - cap);
+            s.buffer.reserve(target_cap);
         }
         let (a, b) = s.preroll.as_slices();
         s.buffer.extend_from_slice(a);
@@ -402,6 +412,14 @@ impl Recorder {
         s.drain();
         let samples = std::mem::take(&mut s.buffer);
         AudioClip::new(samples, self.sample_rate)
+    }
+
+    /// Bound preview work before copying or resampling a long recording.
+    pub fn tail(&self, seconds: usize) -> AudioClip {
+        let mut s = self.state.0.lock().unwrap_or_else(|e| e.into_inner());
+        s.drain();
+        let max = seconds.saturating_mul(self.sample_rate as usize);
+        AudioClip::new(tail_samples(&s.buffer, max).to_vec(), self.sample_rate)
     }
 
     /// Copies what's been recorded since the last `take`, without removing
@@ -548,6 +566,10 @@ impl Mixer {
     }
 }
 
+fn tail_samples(samples: &[f32], max: usize) -> &[f32] {
+    &samples[samples.len().saturating_sub(max)..]
+}
+
 fn push_mono<T: Copy>(
     data: &[T],
     mixer: &mut Mixer,
@@ -558,6 +580,9 @@ fn push_mono<T: Copy>(
     let mut writer = producer.writer();
     if let Some(rms) = mixer.mix(data, convert, |s| writer.push(s)) {
         level.set(rms);
+    }
+    if writer.dropped != 0 {
+        level.0.dropped.fetch_add(writer.dropped, Ordering::Relaxed);
     }
     writer.commit();
 }
@@ -584,6 +609,47 @@ mod tests {
         }
         let expected: Vec<f32> = (0..140).map(|i| i as f32).collect();
         assert_eq!(received, expected);
+    }
+
+    #[test]
+    fn overflow_is_reported_without_dropping_earlier_samples() {
+        let (producer, mut consumer) = SpscRing::pair(4);
+        let level = Level::default();
+        push_mono(&[0.5; 10], &mut Mixer::new(1), &producer, &level, |v| v);
+        assert_eq!(level.dropped_samples(), 6);
+        assert_eq!(consumer.drain(|s| assert_eq!(s, 0.5)), 4);
+    }
+
+    #[test]
+    #[ignore = "release benchmark, run with --ignored --nocapture"]
+    fn benchmark_preview_window() {
+        let rate = 48_000;
+        let samples = tone(rate * 120);
+        for seconds in [120, 20] {
+            let mut times = Vec::new();
+            for _ in 0..5 {
+                let start = std::time::Instant::now();
+                let copy = tail_samples(&samples, rate * seconds).to_vec();
+                let output =
+                    crate::resample::resample(&copy, rate as u32, crate::TARGET_SAMPLE_RATE);
+                std::hint::black_box(&output);
+                times.push(start.elapsed());
+                assert_eq!(output.len(), seconds * 16_000);
+            }
+            times.sort();
+            println!(
+                "{seconds}s preview copy and resample, median {:?}",
+                times[2]
+            );
+        }
+    }
+
+    #[test]
+    fn preview_window_is_bounded() {
+        let samples = [1., 2., 3., 4.];
+        assert_eq!(tail_samples(&samples, 2), [3., 4.]);
+        assert_eq!(tail_samples(&samples, 10), samples);
+        assert!(tail_samples(&samples, 0).is_empty());
     }
 
     #[test]

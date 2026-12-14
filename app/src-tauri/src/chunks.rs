@@ -108,13 +108,14 @@ impl Chunker {
         }));
     }
 
+    pub fn has_pieces(&self) -> bool {
+        !self.pieces.is_empty()
+    }
+
     /// Recording ended. If anything was sent off, returns the prefix for the
     /// pipeline (with `whole`, the prepared recording, to fall back on) and
     /// the sample where the rest of the recording starts.
-    pub fn finish(mut self, whole: AudioClip) -> Option<(Prefix, usize)> {
-        if self.pieces.is_empty() {
-            return None;
-        }
+    pub fn finish(mut self, whole: AudioClip) -> (Prefix, usize) {
         let pieces = std::mem::take(&mut self.pieces);
         let transcript = Box::pin(async move {
             let mut text = String::new();
@@ -131,7 +132,7 @@ impl Chunker {
             }
             Ok((text.trim().to_string(), usage))
         });
-        Some((Prefix { transcript, whole }, self.cut))
+        (Prefix { transcript, whole }, self.cut)
     }
 }
 

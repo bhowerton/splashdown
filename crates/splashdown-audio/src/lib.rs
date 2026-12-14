@@ -64,10 +64,12 @@ impl Cleanup {
 /// `prepare_with`, and where in `clip` the prepared audio starts (the
 /// silence trimmed from its start), for placing words in time.
 pub fn prepare_at(clip: &AudioClip, cleanup: Cleanup) -> Option<(AudioClip, std::time::Duration)> {
+    let cleaned;
     let cleaned = if cleanup == Cleanup::default() {
-        clip.clone()
+        clip
     } else {
-        cleanup.apply(clip)
+        cleaned = cleanup.apply(clip);
+        &cleaned
     };
     let resampled = AudioClip::new(
         resample::resample(&cleaned.samples, cleaned.sample_rate, TARGET_SAMPLE_RATE),
