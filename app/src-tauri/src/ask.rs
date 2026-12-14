@@ -80,6 +80,7 @@ pub struct Shown {
 
 #[derive(Default)]
 struct Panel {
+    task: Option<tauri::async_runtime::JoinHandle<()>>,
     /// Which question is being answered; an older answer still streaming
     /// in stops showing once a new question is asked.
     asked: u64,
@@ -93,9 +94,30 @@ struct Panel {
     may_search: bool,
 }
 
+impl Panel {
+    fn supersede(&mut self) {
+        self.asked += 1;
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+    }
+}
+
 fn panel() -> std::sync::MutexGuard<'static, Panel> {
     static PANEL: OnceLock<Mutex<Panel>> = OnceLock::new();
     PANEL.get_or_init(Mutex::default).locked()
+}
+
+/// Dropping a cancelled answer must release its unfinished reading. The
+/// reader's ID prevents this from stopping a newer, unrelated reading.
+struct PendingReading(Option<crate::reading::Reader>);
+
+impl Drop for PendingReading {
+    fn drop(&mut self) {
+        if let Some(reader) = self.0.take() {
+            reader.cancel();
+        }
+    }
 }
 
 /// Shows the panel with `q` and answers it in the background. While the
@@ -106,7 +128,7 @@ pub fn ask(app: &AppHandle, mut q: Question) {
         .is_some_and(|w| w.is_visible().unwrap_or(false));
     let asked = {
         let mut panel = panel();
-        panel.asked += 1;
+        panel.supersede();
         let before = &panel.shown;
         let mut earlier = Vec::new();
         if open_now {
@@ -144,20 +166,20 @@ pub fn ask(app: &AppHandle, mut q: Question) {
     open(app);
     changed(app);
     // A new question ends the reading of an earlier answer.
-    let reader = if q.speak {
+    let mut reading = PendingReading(if q.speak {
         Some(crate::reading::start("Reading the answer"))
     } else {
         crate::reading::stop();
         None
-    };
+    });
 
     let app = app.clone();
-    tauri::async_runtime::spawn(async move {
+    let task = tauri::async_runtime::spawn(async move {
         // How much of the answer has gone to be read: whole sentences, as
         // they're written.
         let mut read_to = 0;
         let mut on_text = |so_far: &str| {
-            if let Some(reader) = &reader
+            if let Some(reader) = &reading.0
                 && let Some(rest) = so_far.get(read_to..)
                 && let Some(end) = splashdown_core::aloud::sentence_end(rest)
             {
@@ -172,7 +194,7 @@ pub fn ask(app: &AppHandle, mut q: Question) {
             }
         };
         let result = q.model.complete_streaming(&request, &mut on_text).await;
-        if let Some(reader) = reader {
+        if let Some(reader) = reading.0.take() {
             match &result {
                 Ok(completion) => {
                     if let Some(rest) = completion.text.get(read_to..) {
@@ -216,6 +238,12 @@ pub fn ask(app: &AppHandle, mut q: Question) {
         }
         changed(&app);
     });
+    let mut panel = panel();
+    if panel.asked == asked {
+        panel.task = Some(task);
+    } else {
+        task.abort();
+    }
 }
 
 /// A result that's already written, for the panel to show as the answer
@@ -240,7 +268,7 @@ pub fn show(app: &AppHandle, w: Written) {
     {
         let mut panel = panel();
         // An earlier answer still streaming in stops showing.
-        panel.asked += 1;
+        panel.supersede();
         panel.shown = Shown {
             question: w.asked,
             answer: w.text.trim().to_string(),
@@ -287,6 +315,7 @@ fn open(app: &AppHandle) {
             window.on_window_event(move |event| {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
+                    cancel_pending();
                     let _ = handle.hide();
                 }
             });
@@ -295,9 +324,14 @@ fn open(app: &AppHandle) {
     }
 }
 
+fn cancel_pending() {
+    panel().supersede();
+}
+
 /// Hides the panel (`ask_close` also gives focus back to the app the
 /// question came from).
 fn hide(app: &AppHandle) {
+    cancel_pending();
     if let Some(window) = app.get_webview_window(WINDOW) {
         let _ = window.hide();
     }
