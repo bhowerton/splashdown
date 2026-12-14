@@ -83,27 +83,42 @@ pub fn all_profiles() -> std::collections::BTreeMap<String, String> {
 }
 
 /// Applies synced writing-style profiles without touching local draft samples.
-/// Returns `true` if any stored profile changed.
-pub fn apply_synced_profiles(profiles: &std::collections::BTreeMap<String, String>) -> bool {
-    with_stored(|s| {
-        let mut changed = false;
-        for kind in Kind::ALL {
-            let key = kind.key();
-            let next = profiles.get(key).map(|v| v.trim()).unwrap_or("");
-            let cur = s.kinds.get(key).map(|k| k.profile.trim()).unwrap_or("");
-            if cur != next {
-                if next.is_empty() {
-                    if let Some(entry) = s.kinds.get_mut(key) {
-                        entry.profile.clear();
-                    }
-                } else {
-                    s.kinds.entry(key.to_string()).or_default().profile = next.to_string();
+pub fn apply_synced_profiles(
+    expected: &std::collections::BTreeMap<String, String>,
+    profiles: &std::collections::BTreeMap<String, String>,
+) -> Result<(), String> {
+    let mut slot = STORED.locked();
+    let path = path().ok_or("Can't locate the writing style file.")?;
+    let stored = slot.get_or_insert_with(|| crate::data::read(&path));
+    let mut s = stored.clone();
+    if Kind::ALL.into_iter().any(|kind| {
+        let key = kind.key();
+        s.kinds.get(key).map(|v| v.profile.trim()).unwrap_or("")
+            != expected.get(key).map(String::as_str).unwrap_or("")
+    }) {
+        return Err("Writing style changed during sync. Try again.".into());
+    }
+    let mut changed = false;
+    for kind in Kind::ALL {
+        let key = kind.key();
+        let next = profiles.get(key).map(|v| v.trim()).unwrap_or("");
+        let cur = s.kinds.get(key).map(|k| k.profile.trim()).unwrap_or("");
+        if cur != next {
+            if next.is_empty() {
+                if let Some(entry) = s.kinds.get_mut(key) {
+                    entry.profile.clear();
                 }
-                changed = true;
+            } else {
+                s.kinds.entry(key.to_string()).or_default().profile = next.to_string();
             }
+            changed = true;
         }
-        (changed, changed)
-    })
+    }
+    if changed {
+        crate::data::write(&path, &s)?;
+        *stored = s;
+    }
+    Ok(())
 }
 
 /// The profile Compose follows in `kind` of app, if there is one.

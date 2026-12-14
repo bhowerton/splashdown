@@ -38,9 +38,9 @@ const STARTUP_DELAY: Duration = Duration::from_secs(2);
 /// polls never race on `sync-state.json` or the device snapshot file.
 static SYNC_LOCK: Mutex<()> = Mutex::new(());
 
-/// Suppresses re-entrant `notify_local_change` calls triggered while `sync_once`
-/// itself is writing merged remote updates into `AppState`.
-static IN_SYNC_APPLY: AtomicBool = AtomicBool::new(false);
+// Coalesce bursts of settings changes without dropping a save during a pass.
+static PUSH_RUNNING: AtomicBool = AtomicBool::new(false);
+static PUSH_PENDING: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Default, Clone)]
 struct RuntimeStatus {
@@ -200,16 +200,20 @@ fn local_state_path() -> Result<PathBuf, String> {
     Ok(crate::engine::paths()?.config_dir.join(LOCAL_STATE_FILE))
 }
 
-fn read_local_state(device_id: &str) -> DeviceSnapshot {
-    let mut snap: DeviceSnapshot = local_state_path()
-        .ok()
-        .map(|p| crate::data::read(&p))
-        .unwrap_or_default();
+fn read_local_state(device_id: &str) -> Result<DeviceSnapshot, String> {
+    let mut snap: DeviceSnapshot = match std::fs::read_to_string(local_state_path()?) {
+        Ok(text) => serde_json::from_str(&text).map_err(|_| "Can't read local sync history.")?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => DeviceSnapshot::default(),
+        Err(e) => return Err(e.to_string()),
+    };
+    if snap.version > SNAPSHOT_VERSION {
+        return Err("Local sync history needs a newer Splashdown.".into());
+    }
     snap.version = SNAPSHOT_VERSION;
     snap.device_id = device_id.to_string();
     snap.device_name = friendly_device_name();
     snap.platform = current_platform().to_string();
-    snap
+    Ok(snap)
 }
 
 fn write_local_state(snap: &DeviceSnapshot) -> Result<(), String> {
@@ -263,51 +267,99 @@ fn dir_stamp(devices_dir: &Path) -> BTreeMap<String, (Option<SystemTime>, u64)> 
 
 /// Reads all valid peer device snapshots in `<folder>/devices/`, excluding
 /// `own_device_id` when supplied.
-fn read_peers(folder: &Path, own_device_id: Option<&str>) -> Vec<DeviceSnapshot> {
+fn read_peers(folder: &Path, own_device_id: Option<&str>) -> Result<Vec<DeviceSnapshot>, String> {
     let devices_dir = folder.join(DEVICES_DIR);
     hydrate_icloud_placeholders(&devices_dir);
-    let Ok(entries) = std::fs::read_dir(&devices_dir) else {
-        return Vec::new();
+    let entries = match std::fs::read_dir(&devices_dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("Can't read sync folder: {e}")),
     };
     let mut peers = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+    for entry in entries {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        if path.extension().is_some_and(|ext| ext == "icloud") {
+            return Err(
+                "Waiting for iCloud to finish downloading sync files. Try again shortly.".into(),
+            );
+        }
+        if path.extension().is_none_or(|e| e != "json") {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            continue;
-        };
-        let Ok(snap) = serde_json::from_str::<DeviceSnapshot>(&text) else {
-            tracing::warn!("skipping unreadable sync snapshot {}", path.display());
-            continue;
-        };
-        if snap.device_id.is_empty() || own_device_id == Some(snap.device_id.as_str()) {
-            continue;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("Can't read sync file: {e}"))?;
+        let mut snap: DeviceSnapshot = serde_json::from_str(&text)
+            .map_err(|_| "A sync file is incomplete. Wait for it to finish syncing.")?;
+        if !is_safe_device_id(&snap.device_id) || snap.version != SNAPSHOT_VERSION {
+            return Err(
+                "Invalid or unsupported sync file. Check the other computer's version.".into(),
+            );
         }
-        peers.push(snap);
+        if own_device_id != Some(snap.device_id.as_str()) {
+            snap.sanitize(&Default::default());
+            peers.push(snap);
+        }
     }
-    peers
+    Ok(peers)
+}
+
+/// Tie destructive joins to the exact data that was previewed, including
+/// peer changes that leave item counts unchanged.
+#[derive(Serialize)]
+pub struct SyncPreview {
+    #[serde(flatten)]
+    summary: FolderSummary,
+    revision: String,
+}
+
+fn revision(peers: &[DeviceSnapshot]) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    let mut ordered: Vec<_> = peers.iter().collect();
+    ordered.sort_by_key(|s| &s.device_id);
+    let bytes = serde_json::to_vec(&ordered).map_err(|e| e.to_string())?;
+    Ok(format!("{:x}", Sha256::digest(bytes)))
+}
+
+fn stamp_content(local: &mut DeviceSnapshot, previous: Option<&DeviceSnapshot>, now: u64) {
+    if let Some(prev) = previous {
+        local.updated_at = prev.updated_at;
+        if local == prev {
+            return;
+        }
+    }
+    local.updated_at = now;
+}
+
+struct Join {
+    revision: Option<String>,
+    folder: PathBuf,
+    mode: JoinMode,
+    expected: Vec<String>,
+}
+
+fn sync_once(app: &AppHandle, join: Option<Join>) -> Result<(), String> {
+    let _guard = SYNC_LOCK.locked();
+    let result = sync_pass(app, join);
+    if let Err(e) = &result {
+        STATUS.locked().error = Some(e.clone());
+    }
+    result
 }
 
 /// Runs one full sync cycle: updates our device snapshot from local state,
 /// merges all peer snapshots, writes back changes, and refreshes `AppState`
 /// when remote changes arrived.
-fn sync_once(app: &AppHandle, join_mode: Option<JoinMode>) -> Result<(), String> {
-    let _guard = SYNC_LOCK.locked();
+fn sync_pass(app: &AppHandle, join: Option<Join>) -> Result<(), String> {
     let state = app.state::<AppState>();
-    let mut settings = state.settings();
+    let original = state.settings();
+    let mut settings = original.clone();
+    if let Some(j) = &join {
+        settings.sync.folder = Some(j.folder.clone());
+    }
     let Some(folder) = settings.sync.folder.clone() else {
         return Ok(());
     };
     let device_id = ensure_device_id(&mut settings);
-    if state.settings().sync.device_id.as_deref() != Some(device_id.as_str()) {
-        let id = device_id.clone();
-        IN_SYNC_APPLY.store(true, Ordering::Release);
-        let _ = state.update(app, |s| s.sync.device_id = Some(id));
-        IN_SYNC_APPLY.store(false, Ordering::Release);
-    }
-
     let devices_dir = folder.join(DEVICES_DIR);
     std::fs::create_dir_all(&devices_dir).map_err(|e| {
         let msg = format!("Couldn't open sync folder: {e}");
@@ -318,7 +370,17 @@ fn sync_once(app: &AppHandle, join_mode: Option<JoinMode>) -> Result<(), String>
     let scope = settings.sync.clone();
     let styles = crate::style::all_profiles();
     let now = now_ms();
-    let peers = read_peers(&folder, Some(&device_id));
+    let initial_stamp = dir_stamp(&devices_dir);
+    let peers = read_peers(&folder, Some(&device_id))?;
+    let join_mode = join.as_ref().map(|j| j.mode);
+    if let Some(j) = &join
+        && j.mode == JoinMode::ReplaceLocal
+    {
+        cfg_sync::validate_replacement(&peers, &j.expected, &scope)?;
+        if j.revision.as_deref() != Some(revision(&peers)?.as_str()) {
+            return Err("Synced data changed. Choose the folder again to review it.".into());
+        }
+    }
 
     let mut local = match join_mode {
         Some(JoinMode::ReplaceLocal) => DeviceSnapshot {
@@ -344,7 +406,7 @@ fn sync_once(app: &AppHandle, join_mode: Option<JoinMode>) -> Result<(), String>
             fresh
         }
         None => {
-            let mut snap = read_local_state(&device_id);
+            let mut snap = read_local_state(&device_id)?;
             cfg_sync::record_local(&mut snap, &settings, &styles, &scope, now);
             snap
         }
@@ -352,64 +414,62 @@ fn sync_once(app: &AppHandle, join_mode: Option<JoinMode>) -> Result<(), String>
 
     let outcome = cfg_sync::merge_into_local(&mut local, &peers, &mut settings, &styles, &scope);
 
-    // Ensure our own file reflects merged timestamps & any local items.
-    local.updated_at = local.updated_at.max(now);
+    // The timestamp describes a content change, never a poll. Otherwise two
+    // idle computers keep updating each other's directory stamps forever.
     let own_file = devices_dir.join(format!("{device_id}.json"));
+    let old = std::fs::read_to_string(&own_file).ok();
+    let previous = old
+        .as_ref()
+        .and_then(|s| serde_json::from_str::<DeviceSnapshot>(s).ok());
+    stamp_content(&mut local, previous.as_ref(), now);
     let serialized = serde_json::to_string_pretty(&local).map_err(|e| e.to_string())?;
-    let needs_write = std::fs::read_to_string(&own_file).ok().as_deref() != Some(&serialized);
-    if needs_write {
-        crate::data::write_text(&own_file, &serialized).map_err(|e| {
-            let msg = format!("Couldn't write sync file: {e}");
-            STATUS.locked().error = Some(msg.clone());
-            msg
-        })?;
+    let needs_write = old.as_deref() != Some(&serialized);
+    if dir_stamp(&devices_dir) != initial_stamp {
+        return Err("Sync folder changed during the merge. Try again.".into());
     }
-    let _ = write_local_state(&local);
-
-    if outcome.style_changed {
-        crate::style::apply_synced_profiles(&outcome.style_profiles);
+    // Recheck under the same lock used by settings saves. A concurrent edit
+    // queues another pass. Never apply a merge computed from stale settings.
+    {
+        let mut current = state.settings.locked();
+        if *current != original {
+            return Err("Settings changed during sync. Try again.".into());
+        }
+        splashdown_config::managed::Managed::current().apply(&mut settings);
+        if needs_write {
+            crate::data::write_text(&own_file, &serialized)
+                .map_err(|e| format!("Couldn't write sync file: {e}"))?;
+        }
+        if outcome.style_changed {
+            crate::style::apply_synced_profiles(&styles, &outcome.style_profiles)?;
+        }
+        if settings != original {
+            settings.save(&crate::engine::paths()?.config_file())?;
+            *current = settings.clone();
+        }
     }
-
-    if outcome.settings_changed {
-        let synced_vocab = settings.general.vocabulary.clone();
-        let synced_learned = settings.general.learned_words.clone();
-        let synced_forgotten = settings.general.forgotten_words.clone();
-        let synced_misheard = settings.general.misheard.clone();
-        let synced_snippets = settings.snippets.clone();
-        let synced_replacements = settings.replacements.clone();
-        let synced_presets = settings.presets.clone();
-        let synced_transforms = settings.transforms.clone();
-        let apply_scope = scope.clone();
-
-        IN_SYNC_APPLY.store(true, Ordering::Release);
-        let updated = state.update(app, |s| {
-            if apply_scope.vocabulary() {
-                s.general.vocabulary = synced_vocab;
-                s.general.learned_words = synced_learned;
-                s.general.forgotten_words = synced_forgotten;
-                s.general.misheard = synced_misheard;
-            }
-            if apply_scope.snippets() {
-                s.snippets = synced_snippets;
-                s.replacements = synced_replacements;
-            }
-            if apply_scope.presets() {
-                s.presets = synced_presets;
-                s.transforms = synced_transforms;
-            }
-        });
-        IN_SYNC_APPLY.store(false, Ordering::Release);
-        updated?;
-        crate::state::rebuild_in_background(app);
-    } else if outcome.style_changed {
+    if settings != original {
+        crate::state::reflect_settings(app, &state, &settings);
+    }
+    if settings != original || outcome.style_changed {
         crate::state::settings_changed_elsewhere(app);
+    }
+    if outcome.settings_changed {
+        crate::state::rebuild_in_background(app);
+    }
+    if needs_write || join.is_some() || read_local_state(&device_id)? != local {
+        write_local_state(&local)?;
     }
 
     let mut all_snaps = Vec::with_capacity(1 + peers.len());
     all_snaps.push(local);
     all_snaps.extend(peers);
     let summary = cfg_sync::summarize(&all_snaps);
-    let stamp = dir_stamp(&devices_dir);
+    // Only acknowledge peer files actually read, even if a peer wrote during commit.
+    let mut stamp = initial_stamp;
+    let own_name = format!("{device_id}.json");
+    if let Ok(meta) = own_file.metadata() {
+        stamp.insert(own_name, (meta.modified().ok(), meta.len()));
+    }
     {
         let mut st = STATUS.locked();
         st.last_synced_ms = Some(now);
@@ -422,19 +482,27 @@ fn sync_once(app: &AppHandle, join_mode: Option<JoinMode>) -> Result<(), String>
 
 /// Runs a non-blocking sync pass after a local settings or writing-style save.
 pub fn notify_local_change(app: &AppHandle) {
-    if IN_SYNC_APPLY.load(Ordering::Acquire) {
-        return;
-    }
     let enabled = app
         .try_state::<AppState>()
         .is_some_and(|s| s.settings().sync.enabled());
     if !enabled {
         return;
     }
+    PUSH_PENDING.store(true, Ordering::SeqCst);
+    if PUSH_RUNNING.swap(true, Ordering::SeqCst) {
+        return;
+    }
     let app = app.clone();
     std::thread::spawn(move || {
-        if let Err(e) = sync_once(&app, None) {
-            tracing::warn!("sync push failed: {e}");
+        loop {
+            PUSH_PENDING.store(false, Ordering::SeqCst);
+            if let Err(e) = sync_once(&app, None) {
+                tracing::warn!("sync push failed: {e}");
+            }
+            PUSH_RUNNING.store(false, Ordering::SeqCst);
+            if !PUSH_PENDING.load(Ordering::SeqCst) || PUSH_RUNNING.swap(true, Ordering::SeqCst) {
+                break;
+            }
         }
     });
 }
@@ -465,7 +533,10 @@ pub fn watch(app: &AppHandle) {
                 let devices_dir = folder.join(DEVICES_DIR);
                 hydrate_icloud_placeholders(&devices_dir);
                 let now_stamp = dir_stamp(&devices_dir);
-                let changed = STATUS.locked().dir_stamp != now_stamp;
+                let changed = {
+                    let status = STATUS.locked();
+                    status.error.is_some() || status.dir_stamp != now_stamp
+                };
                 if changed {
                     tracing::info!("sync folder changed: merging peer updates");
                     if let Err(e) = sync_once(&app, None) {
@@ -551,22 +622,27 @@ pub async fn sync_inspect(
     folder: String,
     window: tauri::WebviewWindow,
     state: State<'_, AppState>,
-) -> Result<FolderSummary, String> {
+) -> Result<SyncPreview, String> {
     require_window(&window, &["settings"])?;
     let own = state.settings().sync.device_id;
     let path = PathBuf::from(folder.trim());
     tauri::async_runtime::spawn_blocking(move || {
-        let peers = read_peers(&path, own.as_deref());
-        cfg_sync::summarize(&peers)
+        let peers = read_peers(&path, own.as_deref())?;
+        Ok(SyncPreview {
+            summary: cfg_sync::summarize(&peers),
+            revision: revision(&peers)?,
+        })
     })
     .await
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub async fn sync_enable(
     folder: String,
     mode: Option<String>,
+    expected: Option<Vec<String>>,
+    revision: Option<String>,
     window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     app: AppHandle,
@@ -581,19 +657,16 @@ pub async fn sync_enable(
         Some("replace") => JoinMode::ReplaceLocal,
         _ => JoinMode::Merge,
     };
-    state.update(&app, |s| {
-        s.sync.folder = Some(path.clone());
-        ensure_device_id(s);
-    })?;
     let app_clone = app.clone();
-    let sync_res = tauri::async_runtime::spawn_blocking(move || sync_once(&app_clone, Some(join)))
+    let request = Join {
+        revision,
+        folder: path,
+        mode: join,
+        expected: expected.unwrap_or_default(),
+    };
+    tauri::async_runtime::spawn_blocking(move || sync_once(&app_clone, Some(request)))
         .await
-        .map_err(|e| e.to_string())?;
-    if let Err(e) = sync_res {
-        // Roll back enabling if the folder couldn't be created/written.
-        let _ = state.update(&app, |s| s.sync.folder = None);
-        return Err(e);
-    }
+        .map_err(|e| e.to_string())??;
     let settings = state.settings();
     let status = tauri::async_runtime::spawn_blocking(move || build_status(&settings))
         .await
@@ -693,4 +766,52 @@ pub fn sync_open_folder(
         return Err("Sync is not turned on.".into());
     };
     splashdown_platform::reveal_in_file_manager(&folder).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn peer(name: &str) -> DeviceSnapshot {
+        DeviceSnapshot {
+            device_id: name.into(),
+            version: SNAPSHOT_VERSION,
+            updated_at: 10,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn polling_does_not_publish_a_heartbeat() {
+        let old = peer("mac-a");
+        let mut next = old.clone();
+        next.updated_at = 20;
+        stamp_content(&mut next, Some(&old), 30);
+        assert_eq!(next, old);
+        next.device_name = "Renamed".into();
+        stamp_content(&mut next, Some(&old), 40);
+        assert_eq!(next.updated_at, 40);
+    }
+
+    #[test]
+    fn preview_detects_edits_but_not_directory_order() {
+        let mut peers = [peer("mac-a"), peer("mac-b")];
+        let before = revision(&peers).unwrap();
+        peers.reverse();
+        assert_eq!(revision(&peers).unwrap(), before);
+        peers[0].device_name = "Changed".into();
+        assert_ne!(revision(&peers).unwrap(), before);
+    }
+
+    #[test]
+    fn a_partial_peer_prevents_a_destructive_join() {
+        let folder = std::env::temp_dir().join(format!("splashdown-sync-{}", std::process::id()));
+        let devices = folder.join(DEVICES_DIR);
+        std::fs::create_dir_all(&devices).unwrap();
+        crate::data::write(&devices.join("mac-a.json"), &peer("mac-a")).unwrap();
+        assert_eq!(read_peers(&folder, None).unwrap().len(), 1);
+        std::fs::write(devices.join("mac-b.json"), "{").unwrap();
+        assert!(read_peers(&folder, None).is_err());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 }
