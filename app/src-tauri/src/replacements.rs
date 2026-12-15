@@ -78,6 +78,9 @@ fn has_token(text: &str, name: &str) -> bool {
 pub fn fill_in_with(snippets: &[Snippet], ctx: &SnippetContext<'_>) -> Vec<Snippet> {
     snippets
         .iter()
+        // With a selection, only explicit templates qualify. Ordinary
+        // snippets must not intercept spoken rewrite instructions.
+        .filter(|s| ctx.selection.is_none() || has_token(&s.text, "selected"))
         .map(|s| {
             if !s.text.contains('{') {
                 return s.clone();
@@ -123,7 +126,32 @@ pub fn fill_in_with(snippets: &[Snippet], ctx: &SnippetContext<'_>) -> Vec<Snipp
         .collect()
 }
 
-/// Convenience wrapper for callers without app/user/selection context.
+/// History and failed recordings keep the timestamp and app, but never
+/// persist clipboard contents or the original selection.
+pub fn replay(
+    snippets: &[Snippet],
+    at: u64,
+    app_name: Option<&str>,
+    user_name: Option<&str>,
+) -> Vec<Snippet> {
+    use chrono::TimeZone;
+    let now = i64::try_from(at)
+        .ok()
+        .and_then(|ms| Local.timestamp_millis_opt(ms).single())
+        .unwrap_or_else(Local::now);
+    fill_in_with(
+        snippets,
+        &SnippetContext {
+            now,
+            clipboard: None,
+            app_name,
+            user_name,
+            selection: None,
+        },
+    )
+}
+
+#[cfg(test)]
 pub fn fill_in(
     snippets: &[Snippet],
     now: DateTime<Local>,
@@ -195,6 +223,22 @@ mod tests {
     }
 
     #[test]
+    fn replay_keeps_time_app_and_user() {
+        let now = Local.with_ymd_and_hms(2026, 10, 30, 15, 4, 0).unwrap();
+        let template = Snippet {
+            trigger: "meta".into(),
+            text: "{app} {{user}} {datetime}".into(),
+        };
+        let result = replay(
+            &[template],
+            now.timestamp_millis() as u64,
+            Some("Mail"),
+            Some("Ben"),
+        );
+        assert_eq!(result[0].text, "Mail Ben 2026-10-30 15:04");
+    }
+
+    #[test]
     fn snippets_get_their_fill_ins() {
         let now = Local.with_ymd_and_hms(2026, 10, 30, 15, 4, 0).unwrap();
         let snippets = [
@@ -214,7 +258,7 @@ mod tests {
             "Thanks — Friday, October 30, 2026 (2026-10-30) at 3:04 PM. Link"
         );
         let rich = fill_in_with(
-            &snippets[1..],
+            &snippets,
             &SnippetContext {
                 now,
                 clipboard: Some("Link"),
@@ -223,6 +267,7 @@ mod tests {
                 selection: Some("Q4"),
             },
         );
+        assert_eq!(rich.len(), 1);
         assert_eq!(
             rich[0].text,
             "Ben in Slack (2026-10-30 15:04 / 15:04 / October 2026): Q4"

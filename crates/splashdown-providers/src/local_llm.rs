@@ -135,9 +135,15 @@ impl TextModel for LocalLlm {
             stream: false,
         };
         let helper = self.helper.clone();
-        let reply = tokio::task::spawn_blocking(move || helper.locked().request(&request))
-            .await
-            .map_err(|e| ProviderError::Unavailable(format!("local model: {e}")))??;
+        let (cancel, receiver) = tokio::sync::oneshot::channel::<()>();
+        let reply = tokio::task::spawn_blocking(move || {
+            helper
+                .locked()
+                .request_streaming(&request, |_| {}, || cancel.is_closed())
+        })
+        .await
+        .map_err(|e| ProviderError::Unavailable(format!("local model: {e}")))??;
+        drop(receiver);
         completion_from_reply(reply)
     }
 
@@ -158,24 +164,18 @@ impl TextModel for LocalLlm {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
         let helper = self.helper.clone();
         let mut handle = tokio::task::spawn_blocking(move || {
-            helper.locked().request_streaming(&request, |delta| {
-                let _ = tx.send(delta.to_string());
-            })
+            helper.locked().request_streaming(
+                &request,
+                |delta| {
+                    let _ = tx.send(delta.to_string());
+                },
+                || tx.is_closed(),
+            )
         });
         let mut so_far = String::new();
         while let Some(delta) = rx.recv().await {
             so_far.push_str(&delta);
-            // Don't stream hidden `<think>...</think>` blocks if a model emits one.
-            let visible = if so_far.starts_with("<think>") {
-                so_far
-                    .split_once("</think>")
-                    .map(|(_, rest)| rest.trim_start())
-            } else {
-                Some(so_far.as_str())
-            };
-            if let Some(text) = visible
-                && !text.is_empty()
-            {
+            if let Some(text) = visible_answer(&so_far, false) {
                 on_text(text);
             }
         }
@@ -286,29 +286,39 @@ impl Helper {
     /// can't start, or its graphics driver fails) is given up for the
     /// next one, if there is one.
     fn request(&mut self, request: &LocalLlmRequest) -> ProviderResult<LocalLlmReply> {
-        self.request_streaming(request, |_| {})
+        self.request_streaming(request, |_| {}, || false)
     }
 
     fn request_streaming(
         &mut self,
         request: &LocalLlmRequest,
         mut on_delta: impl FnMut(&str),
+        cancelled: impl Fn() -> bool,
     ) -> ProviderResult<LocalLlmReply> {
+        if cancelled() {
+            return Err(ProviderError::Unavailable("Canceled".into()));
+        }
+        crate::models::verify_managed(request.target().0)?;
         let line = serde_json::to_string(request)
             .map_err(|e| ProviderError::InvalidResponse(e.to_string()))?;
         let mut attempt = 0;
         loop {
+            if cancelled() {
+                return Err(ProviderError::Unavailable("Canceled".into()));
+            }
             let mut emitted = false;
             let mut forward = |delta: &str| {
                 emitted = true;
                 on_delta(delta);
             };
             let result = match self.process.as_mut() {
-                Some(process) => process.round_trip_streaming(&line, ANSWER_LIMIT, &mut forward),
+                Some(process) => {
+                    process.round_trip_streaming(&line, ANSWER_LIMIT, &mut forward, &cancelled)
+                }
                 None => match self.spawn() {
                     Ok(process) => {
                         let process = self.process.insert(process);
-                        process.round_trip_streaming(&line, ANSWER_LIMIT, &mut forward)
+                        process.round_trip_streaming(&line, ANSWER_LIMIT, &mut forward, &cancelled)
                     }
                     Err(e) => Err(std::io::Error::other(e.to_string())),
                 },
@@ -322,7 +332,7 @@ impl Helper {
                     self.stop();
                     // If deltas were already emitted to the caller, don't retry
                     // and stream duplicate text.
-                    if emitted {
+                    if emitted || cancelled() {
                         return Err(ProviderError::Unavailable(format!(
                             "local model stopped: {e}"
                         )));
@@ -451,7 +461,7 @@ impl Helper {
 impl Process {
     #[cfg(all(test, unix))]
     fn round_trip(&mut self, line: &str, limit: Duration) -> std::io::Result<LocalLlmReply> {
-        self.round_trip_streaming(line, limit, &mut |_| {})
+        self.round_trip_streaming(line, limit, &mut |_| {}, &|| false)
     }
 
     fn round_trip_streaming(
@@ -459,13 +469,24 @@ impl Process {
         line: &str,
         limit: Duration,
         on_delta: &mut impl FnMut(&str),
+        cancelled: &impl Fn() -> bool,
     ) -> std::io::Result<LocalLlmReply> {
         writeln!(self.stdin, "{line}")?;
         self.stdin.flush()?;
         let deadline = std::time::Instant::now() + limit;
         loop {
             let left = deadline.saturating_duration_since(std::time::Instant::now());
-            let reply_line = match self.replies.recv_timeout(left) {
+            // Dropping the async task closes its receiver. A blocking worker
+            // must also stop the helper and release its lock before the next job.
+            if cancelled() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "Canceled",
+                ));
+            }
+            let poll = Duration::from_millis(50);
+            let reply_line = match self.replies.recv_timeout(left.min(poll)) {
+                Err(RecvTimeoutError::Timeout) if left > poll => continue,
                 Ok(reply) => reply?,
                 Err(RecvTimeoutError::Timeout) => {
                     return Err(std::io::Error::new(
@@ -495,10 +516,29 @@ impl Process {
     }
 }
 
+/// Withhold partial opening tags across token boundaries. Apply this to
+/// terminal replies too, so the final render cannot reveal hidden text.
+fn visible_answer(text: &str, finished: bool) -> Option<&str> {
+    let mut rest = text.trim_start();
+    loop {
+        if rest.is_empty() || (!finished && "<think>".starts_with(rest)) {
+            return None;
+        }
+        if !rest.starts_with("<think>") {
+            return Some(rest);
+        }
+        rest = rest.split_once("</think>")?.1.trim_start();
+    }
+}
+
 fn completion_from_reply(reply: LocalLlmReply) -> ProviderResult<Completion> {
     match reply {
         LocalLlmReply::Ok { text } => Ok(Completion {
-            text,
+            text: visible_answer(&text, true)
+                .ok_or_else(|| {
+                    ProviderError::InvalidResponse("Local model returned no visible answer".into())
+                })?
+                .to_owned(),
             sources: Vec::new(),
             usage: Usage::FREE,
         }),
@@ -584,6 +624,36 @@ fn helper_path() -> ProviderResult<PathBuf> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hidden_text_never_streams_even_with_split_tags() {
+        let prefix = "  <think>hidden</think>\n<think>more</think> ";
+        for i in 0..=prefix.len() {
+            assert_eq!(visible_answer(&prefix[..i], false), None);
+        }
+        assert_eq!(
+            visible_answer(&format!("{prefix}Hello"), false),
+            Some("Hello")
+        );
+        assert_eq!(visible_answer("<think>unfinished", true), None);
+        assert_eq!(visible_answer("<this>", false), Some("<this>"));
+    }
+
+    #[test]
+    fn cancellation_interrupts_a_stalled_helper() {
+        let mut h = helper("cancel.sh", "read line; exec sleep 10");
+        let process = h.spawn().unwrap();
+        let process = h.process.insert(process);
+        let start = std::time::Instant::now();
+        let err = process
+            .round_trip_streaming("{}", Duration::from_secs(5), &mut |_| {}, &|| {
+                start.elapsed() >= Duration::from_millis(30)
+            })
+            .unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::Interrupted);
+        assert!(start.elapsed() < Duration::from_secs(2));
+        h.stop();
+    }
 
     /// A stand-in for the helper: a shell script.
     fn helper(name: &str, body: &str) -> Helper {

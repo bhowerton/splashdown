@@ -63,6 +63,8 @@ pub struct DeviceSnapshot {
     pub misheard: BTreeMap<String, Entry<Vec<String>>>,
     pub snippets: BTreeMap<String, Entry<Snippet>>,
     pub replacements: BTreeMap<String, Entry<Replacement>>,
+    /// Order is part of a replacement pipeline. Older snapshots lack this field.
+    pub replacement_order: Option<Entry<Vec<String>>>,
     pub presets: BTreeMap<String, Entry<Preset>>,
     pub transforms: BTreeMap<String, Entry<Transform>>,
     /// Learned writing-style profile text by app category ("email", "chat", ...).
@@ -101,6 +103,33 @@ pub enum JoinMode {
     ReplaceLocal,
 }
 
+/// Replacement is destructive. Require the same devices seen in the preview
+/// and at least one live item in the categories selected for this join.
+pub fn validate_replacement(
+    peers: &[DeviceSnapshot],
+    expected: &[String],
+    scope: &SyncSettings,
+) -> Result<(), String> {
+    let ids: HashSet<_> = peers.iter().map(|p| &p.device_id).collect();
+    if ids.is_empty()
+        || ids.len() != peers.len()
+        || ids.len() != expected.len()
+        || !expected.iter().all(|id| ids.contains(id))
+    {
+        return Err("The synced computers changed. Choose the folder again to review them.".into());
+    }
+    let summary = summarize(peers);
+    if (scope.vocabulary() && summary.words > 0)
+        || (scope.snippets() && summary.snippets + summary.replacements > 0)
+        || (scope.presets() && summary.presets + summary.transforms > 0)
+        || (scope.style() && summary.styles > 0)
+    {
+        Ok(())
+    } else {
+        Err("No synced items are available for the selected categories. Merge instead.".into())
+    }
+}
+
 /// Result of merging local state with peer device snapshots.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MergeOutcome {
@@ -118,11 +147,57 @@ fn snippet_key(s: &Snippet) -> String {
 }
 
 fn replacement_key(r: &Replacement) -> String {
-    format!(
-        "{}\0{}",
-        if r.regex { "re" } else { "lit" },
-        r.find.trim().to_lowercase()
-    )
+    // Regexes are case sensitive. Whitespace can be significant in both modes.
+    if r.regex {
+        format!("re\0{}", r.find)
+    } else {
+        format!("lit\0{}", r.find.to_lowercase())
+    }
+}
+
+impl DeviceSnapshot {
+    /// Remove local-only fields even when reading old snapshots.
+    pub fn sanitize(&mut self, scope: &SyncSettings) -> bool {
+        let mut changed = false;
+        if !scope.vocabulary() {
+            changed |= !self.vocabulary.is_empty()
+                || !self.learned_words.is_empty()
+                || !self.forgotten_words.is_empty()
+                || !self.misheard.is_empty();
+            self.vocabulary.clear();
+            self.learned_words.clear();
+            self.forgotten_words.clear();
+            self.misheard.clear();
+        }
+        if !scope.snippets() {
+            changed |= !self.snippets.is_empty()
+                || !self.replacements.is_empty()
+                || self.replacement_order.is_some();
+            self.snippets.clear();
+            self.replacements.clear();
+            self.replacement_order = None;
+        }
+        if !scope.style() {
+            changed |= !self.style_profiles.is_empty();
+            self.style_profiles.clear();
+        }
+        if !scope.presets() {
+            changed |= !self.presets.is_empty() || !self.transforms.is_empty();
+            self.presets.clear();
+            self.transforms.clear();
+        }
+        for preset in self.presets.values_mut().filter_map(|e| e.value.as_mut()) {
+            changed |= preset.shortcut.take().is_some();
+        }
+        for transform in self
+            .transforms
+            .values_mut()
+            .filter_map(|e| e.value.as_mut())
+        {
+            changed |= transform.shortcut.take().is_some();
+        }
+        changed
+    }
 }
 
 /// Reconciles a `BTreeMap<String, Entry<T>>` against the current live items on
@@ -164,7 +239,7 @@ pub fn record_local(
     scope: &SyncSettings,
     now_ms: u64,
 ) -> bool {
-    let mut changed = false;
+    let mut changed = local.sanitize(scope);
     if local.version != SNAPSHOT_VERSION {
         local.version = SNAPSHOT_VERSION;
         changed = true;
@@ -219,30 +294,57 @@ pub fn record_local(
         changed |= diff_map(&mut local.snippets, snippets, now_ms);
 
         let mut replacements = BTreeMap::new();
+        let mut order = Vec::new();
         for r in &settings.replacements {
-            if !r.find.trim().is_empty() {
-                replacements
-                    .entry(replacement_key(r))
-                    .or_insert_with(|| r.clone());
+            if !r.find.is_empty() {
+                let base = replacement_key(r);
+                let mut key = base.clone();
+                let mut index = 1;
+                while replacements.contains_key(&key) {
+                    index += 1;
+                    key = format!("{base}\0{index}");
+                }
+                order.push(key.clone());
+                replacements.insert(key, r.clone());
             }
+        }
+        if local
+            .replacement_order
+            .as_ref()
+            .and_then(|e| e.value.as_ref())
+            != Some(&order)
+            && (!order.is_empty() || local.replacement_order.is_some())
+        {
+            local.replacement_order = Some(Entry::live(order, now_ms));
+            changed = true;
         }
         changed |= diff_map(&mut local.replacements, replacements, now_ms);
     }
 
     if scope.presets() {
-        if let Some(presets) = &settings.presets {
-            let map: BTreeMap<String, Preset> = presets
-                .iter()
+        // None on a fresh device means "no opinion". After customization it
+        // means the user restored the built-ins, which must also sync.
+        if settings.presets.is_some() || !local.presets.is_empty() {
+            let map = settings
+                .presets()
+                .into_iter()
                 .filter(|p| !p.id.trim().is_empty())
-                .map(|p| (p.id.clone(), p.clone()))
+                .map(|mut p| {
+                    p.shortcut = None;
+                    (p.id.clone(), p)
+                })
                 .collect();
             changed |= diff_map(&mut local.presets, map, now_ms);
         }
-        if let Some(transforms) = &settings.transforms {
-            let map: BTreeMap<String, Transform> = transforms
-                .iter()
+        if settings.transforms.is_some() || !local.transforms.is_empty() {
+            let map = settings
+                .transforms()
+                .into_iter()
                 .filter(|t| !t.id.trim().is_empty())
-                .map(|t| (t.id.clone(), t.clone()))
+                .map(|mut t| {
+                    t.shortcut = None;
+                    (t.id.clone(), t)
+                })
                 .collect();
             changed |= diff_map(&mut local.transforms, map, now_ms);
         }
@@ -408,6 +510,7 @@ pub fn merge_into_local(
     current_styles: &BTreeMap<String, String>,
     scope: &SyncSettings,
 ) -> MergeOutcome {
+    local.sanitize(scope);
     let mut all: Vec<&DeviceSnapshot> = Vec::with_capacity(1 + peers.len());
     all.push(local);
     for p in peers {
@@ -420,6 +523,11 @@ pub fn merge_into_local(
     let merged_misheard = merge_entries(&all, |s| &s.misheard);
     let merged_snippets = merge_entries(&all, |s| &s.snippets);
     let merged_replacements = merge_entries(&all, |s| &s.replacements);
+    let order = all
+        .iter()
+        .filter_map(|s| s.replacement_order.as_ref().map(|o| (o, &s.device_id)))
+        .max_by_key(|(o, id)| (o.updated_at, *id))
+        .map(|(o, _)| o.clone());
     let merged_presets = merge_presets(&all);
     let merged_transforms = merge_entries(&all, |s| &s.transforms);
     let merged_styles = merge_entries(&all, |s| &s.style_profiles);
@@ -447,13 +555,16 @@ pub fn merge_into_local(
             .map(|(k, _)| k.clone())
             .collect();
         vocab.retain(|w| !forgotten_keys.contains(&word_key(w)));
-        learned.retain(|w| vocab.iter().any(|v| v.eq_ignore_ascii_case(w)));
+        // Index canonical spellings once. A vocabulary and its correction
+        // list can both contain thousands of entries.
+        let canonical: BTreeMap<_, _> = vocab.iter().map(|w| (word_key(w), w)).collect();
+        learned.retain(|w| canonical.contains_key(&word_key(w)));
 
         let mut misheard = BTreeMap::new();
         for (k, entry) in &merged_misheard {
             if !entry.deleted
                 && let Some(vals) = &entry.value
-                && let Some(canonical) = vocab.iter().find(|v| word_key(v) == *k)
+                && let Some(&canonical) = canonical.get(k)
             {
                 misheard.insert(canonical.clone(), vals.clone());
             }
@@ -472,8 +583,20 @@ pub fn merge_into_local(
     if scope.snippets() {
         let mut snippets = live_values(&merged_snippets);
         snippets.sort_by_key(|a| a.trigger.to_lowercase());
-        let mut replacements = live_values(&merged_replacements);
-        replacements.sort_by_key(|a| (a.regex, a.find.to_lowercase()));
+        let mut remaining = merged_replacements.clone();
+        let mut replacements = Vec::new();
+        if let Some(keys) = order.as_ref().and_then(|entry| entry.value.as_ref()) {
+            for key in keys {
+                if let Some(e) = remaining.remove(key)
+                    && !e.deleted
+                    && let Some(rule) = e.value
+                {
+                    replacements.push(rule);
+                }
+            }
+        }
+        replacements.extend(live_values(&remaining));
+        local.replacement_order = order;
         settings.snippets = snippets;
         settings.replacements = replacements;
         local.snippets = merged_snippets;
@@ -487,15 +610,18 @@ pub fn merge_into_local(
             let mut ordered = Vec::with_capacity(presets.len());
             let mut by_id: BTreeMap<String, Preset> =
                 presets.into_iter().map(|p| (p.id.clone(), p)).collect();
-            if let Some(existing) = &settings.presets {
-                for old in existing {
-                    if let Some(p) = by_id.remove(&old.id) {
-                        ordered.push(p);
-                    }
+            let existing = settings.presets();
+            for old in &existing {
+                if let Some(mut item) = by_id.remove(&old.id) {
+                    item.shortcut = old.shortcut.clone();
+                    ordered.push(item);
                 }
             }
-            ordered.extend(by_id.into_values());
-            if !ordered.is_empty() {
+            for mut item in by_id.into_values() {
+                item.shortcut = None;
+                ordered.push(item);
+            }
+            if ordered != existing {
                 settings.presets = Some(ordered);
             }
         }
@@ -504,15 +630,18 @@ pub fn merge_into_local(
             let mut ordered = Vec::with_capacity(transforms.len());
             let mut by_id: BTreeMap<String, Transform> =
                 transforms.into_iter().map(|t| (t.id.clone(), t)).collect();
-            if let Some(existing) = &settings.transforms {
-                for old in existing {
-                    if let Some(t) = by_id.remove(&old.id) {
-                        ordered.push(t);
-                    }
+            let existing = settings.transforms();
+            for old in &existing {
+                if let Some(mut item) = by_id.remove(&old.id) {
+                    item.shortcut = old.shortcut.clone();
+                    ordered.push(item);
                 }
             }
-            ordered.extend(by_id.into_values());
-            if !ordered.is_empty() {
+            for mut item in by_id.into_values() {
+                item.shortcut = None;
+                ordered.push(item);
+            }
+            if ordered != existing {
                 settings.transforms = Some(ordered);
             }
         }
@@ -534,6 +663,7 @@ pub fn merge_into_local(
         local.style_profiles = merged_styles;
     }
 
+    local.sanitize(scope);
     let settings_changed = *settings != before_settings;
     let style_changed = out_styles != *current_styles;
     MergeOutcome {
@@ -554,6 +684,143 @@ mod tests {
             device_name: id.into(),
             platform: platform.into(),
             ..DeviceSnapshot::default()
+        }
+    }
+
+    #[test]
+    #[ignore = "release benchmark, run with --ignored --nocapture"]
+    fn benchmark_large_dictionary_merge() {
+        let scope = SyncSettings::default();
+        let mut s = Settings::default();
+        for i in 0..10_000 {
+            let word = format!("Term{i:05}");
+            s.general.vocabulary.push(word.clone());
+            s.general.learned_words.push(word.clone());
+            s.general.misheard.insert(word, vec![format!("term {i}")]);
+        }
+        let styles = BTreeMap::new();
+        let mut a = device("a", "macos");
+        record_local(&mut a, &s, &styles, &scope, 1);
+        let mut samples = vec![];
+        for _ in 0..11 {
+            let mut b = device("b", "windows");
+            let mut settings = Settings::default();
+            let start = std::time::Instant::now();
+            merge_into_local(
+                &mut b,
+                std::slice::from_ref(&a),
+                &mut settings,
+                &styles,
+                &scope,
+            );
+            samples.push(start.elapsed());
+            assert_eq!(settings.general.misheard.len(), 10_000);
+            assert_eq!(settings.general.learned_words.len(), 10_000);
+        }
+        samples.sort();
+        println!(
+            "10,000 words, corrections and learned entries, median {:?}",
+            samples[5]
+        );
+    }
+
+    #[test]
+    fn replacement_requires_the_previewed_devices_and_live_data() {
+        let scope = SyncSettings::default();
+        let ids = vec!["mac".into()];
+        let mut peer = device("mac", "macos");
+        assert!(validate_replacement(&[], &ids, &scope).is_err());
+        assert!(validate_replacement(std::slice::from_ref(&peer), &ids, &scope).is_err());
+        peer.vocabulary
+            .insert("word".into(), Entry::live("word".into(), 1));
+        assert!(validate_replacement(std::slice::from_ref(&peer), &ids, &scope).is_ok());
+        assert!(validate_replacement(&[peer], &["other".into()], &scope).is_err());
+    }
+
+    #[test]
+    fn replacements_preserve_order_duplicates_case_and_spaces() {
+        let mut a = device("a", "macos");
+        let mut b = device("b", "windows");
+        let scope = SyncSettings::default();
+        let mut s = Settings::default();
+        for find in ["zulu", "alpha", "ABC", "abc", "abc", " abc "] {
+            s.replacements.push(Replacement {
+                find: find.into(),
+                replace: "ok".into(),
+                regex: true,
+            });
+        }
+        let styles = BTreeMap::new();
+        record_local(&mut a, &s, &styles, &scope, 10);
+        let mut dest = Settings::default();
+        merge_into_local(&mut b, &[a], &mut dest, &styles, &scope);
+        assert_eq!(dest.replacements, s.replacements);
+        assert!(!record_local(&mut b, &dest, &styles, &scope, 20));
+    }
+
+    #[test]
+    fn shortcuts_never_leave_the_machine_and_disabled_categories_are_removed() {
+        let mut a = device("a", "macos");
+        let mut b = device("b", "windows");
+        let mut s = Settings {
+            transforms: Some(vec![Transform {
+                id: "t".into(),
+                shortcut: Some("local".into()),
+                ..Default::default()
+            }]),
+            presets: Some(vec![Preset {
+                id: "p".into(),
+                shortcut: Some("local".into()),
+                ..Default::default()
+            }]),
+            ..Default::default()
+        };
+        s.general.vocabulary.push("example".into());
+        let styles = BTreeMap::new();
+        let mut scope = SyncSettings::default();
+        record_local(&mut a, &s, &styles, &scope, 1);
+        assert!(a.transforms["t"].value.as_ref().unwrap().shortcut.is_none());
+        assert!(a.presets["p"].value.as_ref().unwrap().shortcut.is_none());
+        a.transforms
+            .get_mut("t")
+            .unwrap()
+            .value
+            .as_mut()
+            .unwrap()
+            .shortcut = Some("legacy".into());
+        merge_into_local(&mut b, &[a], &mut s, &styles, &scope);
+        assert_eq!(s.transforms()[0].shortcut.as_deref(), Some("local"));
+        assert_eq!(s.presets()[0].shortcut.as_deref(), Some("local"));
+        scope.vocabulary = Some(false);
+        scope.presets = Some(false);
+        assert!(record_local(&mut b, &s, &styles, &scope, 2));
+        assert!(!record_local(&mut b, &s, &styles, &scope, 3));
+        assert!(b.transforms.is_empty() && b.presets.is_empty() && b.vocabulary.is_empty());
+    }
+
+    #[test]
+    fn last_deletion_and_reset_do_not_resurrect_custom_transforms() {
+        let mut a = device("a", "macos");
+        let mut b = device("b", "windows");
+        let mut s = Settings {
+            transforms: Some(vec![Transform {
+                id: "t".into(),
+                ..Default::default()
+            }]),
+            ..Default::default()
+        };
+        let mut dest = Settings::default();
+        let scope = SyncSettings::default();
+        let styles = BTreeMap::new();
+        for (i, value) in [s.transforms.clone(), Some(vec![]), None]
+            .into_iter()
+            .enumerate()
+        {
+            s.transforms = value;
+            record_local(&mut a, &s, &styles, &scope, 10 + i as u64);
+            merge_into_local(&mut b, std::slice::from_ref(&a), &mut dest, &styles, &scope);
+            assert_eq!(dest.transforms().len(), s.transforms().len());
+            assert!(!record_local(&mut b, &dest, &styles, &scope, 50));
         }
     }
 

@@ -10,6 +10,11 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Allow offline tests when the native speaker recognition archive is unavailable.
+default = ["voiceprints"]
+voiceprints = ["splashdown-providers/voiceprints"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -31,7 +36,7 @@ splashdown-config.workspace = true
 splashdown-control.workspace = true
 splashdown-core.workspace = true
 splashdown-platform.workspace = true
-splashdown-providers = { workspace = true, features = ["local-speech", "natural-voice", "voiceprints"] }
+splashdown-providers = { workspace = true, features = ["local-speech", "natural-voice"] }
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", features = ["tray-icon", "image-png"] }

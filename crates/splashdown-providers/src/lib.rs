@@ -17,7 +17,6 @@ pub mod pricing;
 #[cfg(feature = "local-speech")]
 mod silero;
 mod transcribe;
-#[cfg(feature = "voiceprints")]
 mod voiceprint;
 
 /// Whether this processor can run the speech library (speech recognition
@@ -59,5 +58,4 @@ pub use natural_voice::NaturalSpeech;
 #[cfg(feature = "local-speech")]
 pub use silero::Silero;
 pub use transcribe::{ChatAudioTranscriber, TranscriptionApi};
-#[cfg(feature = "voiceprints")]
 pub use voiceprint::Voiceprinter;

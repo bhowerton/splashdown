@@ -94,6 +94,7 @@ pub struct Shown {
 
 #[derive(Default)]
 struct Panel {
+    task: Option<tauri::async_runtime::JoinHandle<()>>,
     /// Which version is being written; an older one still streaming in
     /// stops showing once another starts.
     writing: u64,
@@ -103,6 +104,15 @@ struct Panel {
     target: Option<(i32, String)>,
     context: Option<ComposeContext>,
     model: Option<Arc<dyn TextModel>>,
+}
+
+impl Panel {
+    fn supersede(&mut self) {
+        self.writing += 1;
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+    }
 }
 
 fn panel() -> std::sync::MutexGuard<'static, Panel> {
@@ -122,6 +132,7 @@ pub fn start(app: &AppHandle, draft: Draft) {
     let request = compose::request(&draft.asked, &context);
     {
         let mut panel = panel();
+        panel.supersede();
         panel.shown = Shown {
             versions: vec![Version {
                 said: draft.asked.clone(),
@@ -148,7 +159,7 @@ pub fn start_dictated(app: &AppHandle, draft: Dictated) {
     {
         let mut panel = panel();
         // A version still being written for the last draft stops showing.
-        panel.writing += 1;
+        panel.supersede();
         panel.shown = Shown {
             versions: vec![Version {
                 said: String::new(),
@@ -258,7 +269,7 @@ fn change_as(app: &AppHandle, change: &str, may_replace: bool) -> Result<(), Str
 fn write(app: &AppHandle, request: splashdown_core::TextRequest, change: Option<(String, String)>) {
     let (writing, model, context) = {
         let mut panel = panel();
-        panel.writing += 1;
+        panel.supersede();
         panel.shown.writing = true;
         panel.shown.error = None;
         (
@@ -274,7 +285,7 @@ fn write(app: &AppHandle, request: splashdown_core::TextRequest, change: Option<
         return;
     };
     let app = app.clone();
-    tauri::async_runtime::spawn(async move {
+    let task = tauri::async_runtime::spawn(async move {
         let mut on_text = |so_far: &str| {
             let mut panel = panel();
             if panel.writing == writing
@@ -361,6 +372,12 @@ fn write(app: &AppHandle, request: splashdown_core::TextRequest, change: Option<
         }
         changed(&app);
     });
+    let mut panel = panel();
+    if panel.writing == writing {
+        panel.task = Some(task);
+    } else {
+        task.abort();
+    }
 }
 
 fn changed(app: &AppHandle) {
@@ -392,6 +409,7 @@ fn open(app: &AppHandle) {
             window.on_window_event(move |event| {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
+                    cancel_pending();
                     let _ = handle.hide();
                 }
             });
@@ -400,7 +418,14 @@ fn open(app: &AppHandle) {
     }
 }
 
+fn cancel_pending() {
+    let mut panel = panel();
+    panel.supersede();
+    panel.shown.writing = false;
+}
+
 fn hide(app: &AppHandle) {
+    cancel_pending();
     if let Some(window) = app.get_webview_window(WINDOW) {
         let _ = window.hide();
     }

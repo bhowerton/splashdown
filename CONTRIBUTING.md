@@ -72,6 +72,12 @@ cargo clippy --target x86_64-pc-windows-msvc --no-default-features --all-targets
   -p splashdown-control -p splashdown-mcp -- -D warnings
 ```
 
+For an offline desktop test run with the Rust dependencies cached but no native Sherpa ONNX archive, use `cargo test --locked -p splashdown --no-default-features`. This excludes speaker recognition. Normal builds keep it enabled.
+
+Run the synthetic preview and dictionary benchmarks with `cargo test --release --locked -p splashdown-audio -p splashdown-config benchmark_ -- --ignored --nocapture --test-threads=1`. The preview benchmark compares copying and resampling a two-minute recording with processing only its final 20 seconds. The dictionary benchmark merges 10,000 words with learned entries and correction hints. Both report medians. Compare runs on the same hardware.
+
+For real dictation, filter logs for `dictation latency`. The debug event records microphone startup in microseconds. The completion event records milliseconds for preparation (including the release tail and finishing live transcription), remaining speech recognition, AI, delivery, and total time from release through delivery. The timings contain no dictated text.
+
 **Tests that need hardware or keys** are marked `#[ignore]` with the reason, and don't run by default:
 - `splashdown-apple-shim`: Apple Intelligence turned on, and Apple's speech model downloaded. Run with `cargo test -p splashdown-apple-shim -- --ignored`.
 - The evals (`splashdown-cli eval cleanup`, `commands`, `actions`, `compose`, `style`, `window-language` and `stt`; `eval make-audio` makes the audio for `stt`) are commands, not tests. All but `window-language`, which needs no model, call real providers and need keys or local models; see [eval/README.md](eval/README.md).

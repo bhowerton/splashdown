@@ -5,26 +5,26 @@
 
 use std::path::Path;
 
-#[cfg(not(windows))]
+#[cfg(all(feature = "voiceprints", not(windows)))]
 use sherpa_onnx::{SpeakerEmbeddingExtractor, SpeakerEmbeddingExtractorConfig};
 
 /// The rate the model takes.
-#[cfg(not(windows))]
+#[cfg(all(feature = "voiceprints", not(windows)))]
 const RATE: i32 = splashdown_audio::TARGET_SAMPLE_RATE as i32;
 
-#[cfg(not(windows))]
+#[cfg(all(feature = "voiceprints", not(windows)))]
 pub struct Voiceprinter {
     extractor: SpeakerEmbeddingExtractor,
 }
 
-/// Not on Windows yet (see Cargo.toml).
-#[cfg(windows)]
+/// Builds without the optional native speaker recognition library.
+#[cfg(any(not(feature = "voiceprints"), windows))]
 pub struct Voiceprinter;
 
-#[cfg(windows)]
+#[cfg(any(not(feature = "voiceprints"), windows))]
 impl Voiceprinter {
     pub fn load(_path: &Path) -> Result<Self, String> {
-        Err("recognizing voices isn't available on Windows yet".into())
+        Err("recognizing voices isn't available in this build".into())
     }
 
     pub fn print(&self, _pcm: &[f32]) -> Option<Vec<f32>> {
@@ -32,10 +32,11 @@ impl Voiceprinter {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(all(feature = "voiceprints", not(windows)))]
 impl Voiceprinter {
     /// Loads the model at `path` (`models::VoiceModel`).
     pub fn load(path: &Path) -> Result<Self, String> {
+        crate::models::verify_managed(path).map_err(|e| e.to_string())?;
         let config = SpeakerEmbeddingExtractorConfig {
             model: Some(path.to_string_lossy().into_owned()),
             num_threads: 2,

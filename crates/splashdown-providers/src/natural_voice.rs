@@ -24,6 +24,7 @@ impl std::fmt::Debug for NaturalSpeech {
 impl NaturalSpeech {
     /// Loads the downloaded model and its voices from `models_dir`.
     pub fn load(models_dir: &Path) -> Result<Self, String> {
+        NaturalVoice::verify(models_dir).map_err(|e| e.to_string())?;
         let dir = NaturalVoice::dir_in(models_dir);
         let options = ResolveOptions {
             quant: Quant::Q80,

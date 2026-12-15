@@ -161,6 +161,10 @@ impl LiveAudio {
     }
 
     /// The current input level (0.0–1.0), for the meeting pill.
+    pub fn dropped_samples(&self) -> usize {
+        self.level.dropped_samples()
+    }
+
     pub fn level(&self) -> f32 {
         self.level.get()
     }

@@ -37,9 +37,15 @@ impl Controller {
         }
         // Only an error from this dictation's own run counts below.
         self.pipeline_error = None;
+        let released = Instant::now();
         let spoke = active.started.elapsed();
         self.check_screen_at_end(&mut active);
         let job = self.prepare(&mut active);
+        let prepared = released.elapsed();
+        let dropped = active.level.dropped_samples();
+        if dropped > 0 {
+            tracing::warn!(dropped, "Recording has a gap, suppressing automatic send");
+        }
         if job.is_none()
             && let Some(command) = self.pending_command.take()
         {
@@ -125,7 +131,7 @@ impl Controller {
             });
         // Return pressed during or after the recording asks for a send.
         // Taking it also hands Return back to apps, however this ended.
-        let send = self.lock().take_send();
+        let send = self.lock().take_send() && dropped == 0;
         match (&outcome, self.pipeline_error.take()) {
             (None, Some(error)) if kept => {
                 crate::rescue::failed(&error);
@@ -230,8 +236,23 @@ impl Controller {
             }
             let typer = typer.filter(StreamTyper::started);
             let unchanged = self.change_by_hooks(&active, &mut outcome);
+            let delivery = Instant::now();
+            let (stt, ai) = (outcome.stt_time, outcome.llm_time);
             self.deliver(active, outcome, took, send, spoke, typer, rewrite, snapshot);
-            if let Some(why) = unchanged {
+            tracing::info!(
+                prepare_ms = prepared.as_millis() as u64,
+                stt_ms = stt.as_millis() as u64,
+                ai_ms = ai.as_millis() as u64,
+                delivery_ms = delivery.elapsed().as_millis() as u64,
+                release_to_result_ms = released.elapsed().as_millis() as u64,
+                "dictation latency"
+            );
+            if dropped > 0 {
+                self.notice(
+                    Tone::Warning,
+                    "Some audio was lost. Check the text before sending.",
+                );
+            } else if let Some(why) = unchanged {
                 self.notice(Tone::Warning, &format!("Inserted as said · {why}"));
             }
             self.check_budget();

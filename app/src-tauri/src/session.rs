@@ -255,6 +255,7 @@ pub struct TransformOutcome {
 }
 
 pub struct Redo {
+    pub source: Option<(u64, Option<String>)>,
     pub raw: String,
     pub instruction: Option<String>,
     pub preset_id: String,
@@ -378,9 +379,20 @@ impl Handle {
         instruction: Option<String>,
         preset_id: String,
     ) -> Result<String, String> {
+        self.redo_from(raw, instruction, preset_id, None)
+    }
+
+    pub fn redo_from(
+        &self,
+        raw: String,
+        instruction: Option<String>,
+        preset_id: String,
+        source: Option<(u64, Option<String>)>,
+    ) -> Result<String, String> {
         let (reply, rx) = mpsc::channel();
         self.tx
             .send(Msg::Redo(Redo {
+                source,
                 raw,
                 instruction,
                 preset_id,

@@ -281,6 +281,27 @@ fn commands_are_interpreted_by_the_model() {
 }
 
 #[test]
+fn only_an_exact_selection_template_bypasses_the_model() {
+    let make_job = || {
+        let mut job = audio_job(Mode::Transform, false);
+        job.selection = Some("sample".into());
+        job.context.selection_templates = true;
+        job.context.snippets.push(crate::spoken::Snippet {
+            trigger: "quote this".into(),
+            text: "[sample]".into(),
+        });
+        job
+    };
+    let (p, llm) = pipeline(&["Quote this."], Some(Ok("wrong")));
+    let result = block_on(p.run(make_job())).unwrap();
+    assert_eq!(result.text, "[sample]");
+    assert!(llm.unwrap().1.lock().unwrap().is_none());
+    let (p, llm) = pipeline(&["Quote this in French"], Some(Ok("réponse")));
+    let _ = block_on(p.run(make_job()));
+    assert!(llm.unwrap().1.lock().unwrap().is_some());
+}
+
+#[test]
 fn snippets_survive_the_ai_pass() {
     let snippets = vec![crate::spoken::Snippet {
         trigger: "my email".into(),

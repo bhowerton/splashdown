@@ -114,7 +114,7 @@ async function chooseSyncFolder(folder, displayName) {
   try {
     const existing = await invoke("sync_inspect", { folder });
     if (existing.devices && existing.devices.length > 0) {
-      pendingSyncFolder = folder;
+      pendingSyncFolder = { folder, revision: existing.revision, expected: existing.devices.map(d => d.device_id) };
       const names = existing.devices.map((d) => d.device_name).join(", ");
       const counts = summarizeCounts(existing);
       $("sync-join-text").textContent =
@@ -129,11 +129,11 @@ async function chooseSyncFolder(folder, displayName) {
   }
 }
 
-async function enableSyncFolder(folder, mode) {
+async function enableSyncFolder(folder, mode, expected = [], revision = null) {
   $("sync-join").hidden = true;
   $("sync-error").hidden = true;
   try {
-    const res = await invoke("sync_enable", { folder, mode });
+    const res = await invoke("sync_enable", { folder, mode, expected, revision });
     syncStatus = res.status;
     state = res.state;
     pendingSyncFolder = null;
@@ -157,11 +157,11 @@ $("sync-pick").addEventListener("click", async () => {
 });
 
 $("sync-join-merge").addEventListener("click", () => {
-  if (pendingSyncFolder) enableSyncFolder(pendingSyncFolder, "merge");
+  if (pendingSyncFolder) enableSyncFolder(pendingSyncFolder.folder, "merge", pendingSyncFolder.expected, pendingSyncFolder.revision);
 });
 
 $("sync-join-replace").addEventListener("click", () => {
-  if (pendingSyncFolder) enableSyncFolder(pendingSyncFolder, "replace");
+  if (pendingSyncFolder) enableSyncFolder(pendingSyncFolder.folder, "replace", pendingSyncFolder.expected, pendingSyncFolder.revision);
 });
 
 $("sync-join-cancel").addEventListener("click", () => {

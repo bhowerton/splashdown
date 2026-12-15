@@ -749,7 +749,12 @@ pub async fn redo_history(
     }
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        session.redo(entry.raw, entry.instruction, preset_id)
+        session.redo_from(
+            entry.raw,
+            entry.instruction,
+            preset_id,
+            Some((entry.at, entry.app)),
+        )
     })
     .await
     .map_err(|e| e.to_string())?
