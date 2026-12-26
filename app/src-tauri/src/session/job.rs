@@ -226,6 +226,10 @@ pub(super) fn prompt_context(
         preset_instructions: preset.ai_instructions(),
         cleanup: preset.cleanup.unwrap_or_default(),
         field_text: field_text.filter(|_| preset.field_context),
+        spoken: match preset.language.as_ref().filter(|l| !l.is_empty()) {
+            Some(language) => vec![language.clone()],
+            None => base.spoken.clone(),
+        },
         ..base.clone()
     }
 }

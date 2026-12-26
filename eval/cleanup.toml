@@ -11,6 +11,8 @@
 #             terms join the vocabulary, as in the app
 #   misheard  [[word, heard], …]: vocabulary words speech recognition wrote
 #             as something else before, as learned from corrections
+#   saved     true: `instruction` is a saved transform's, not spoken
+#   spoken    languages chosen in Settings (default: detected)
 #   reject_text case-insensitive text it must not contain, punctuation
 #               included ("- [ ]")
 # The eval context always uses user name "Alex" and vocabulary Tauri, OpenRouter, Kubernetes.
@@ -87,6 +89,82 @@ reject = ["staging"]
 id = "correct-keep-real-sorry"
 transcript = "sorry I missed your call earlier"
 expect = ["Sorry", "missed your call"]
+
+# What the app suggests saying once cleanup is ready (setup.rs).
+[[case]]
+id = "first-run"
+transcript = "um let's meet tuesday no wait wednesday"
+expect = ["Let's meet Wednesday"]
+reject = ["um", "Tuesday", "wait"]
+
+[[case]]
+id = "correct-sorry-day"
+transcript = "the review is on tuesday sorry wednesday at three thirty"
+expect = ["Wednesday", "3:30"]
+reject = ["Tuesday", "sorry"]
+
+[[case]]
+id = "correct-sorry-name"
+transcript = "please send the contract to mark sorry to maria by friday"
+expect = ["Maria", "Friday"]
+reject = ["Mark", "sorry"]
+
+[[case]]
+id = "correct-or-rather"
+transcript = "we should ship it on monday or rather on thursday once the tests pass"
+expect = ["Thursday", "tests pass"]
+reject = ["Monday"]
+
+# The same in other languages: the rule isn't about English words.
+[[case]]
+id = "correct-spanish"
+transcript = "la reunión es el martes perdón el miércoles a las diez"
+expect = ["miércoles", "reunión"]
+reject = ["martes", "perdón"]
+
+[[case]]
+id = "correct-french"
+transcript = "on se retrouve à la gare pardon à la mairie vers midi"
+expect = ["mairie", "midi"]
+reject = ["gare", "pardon"]
+
+[[case]]
+id = "correct-german"
+transcript = "wir treffen uns am dienstag nein quatsch am donnerstag im büro"
+expect = ["Donnerstag", "Büro"]
+reject = ["Dienstag", "quatsch"]
+
+[[case]]
+id = "correct-german-chosen"
+spoken = ["de"]
+transcript = "wir treffen uns am dienstag nein quatsch am donnerstag im büro"
+expect = ["Donnerstag", "Büro"]
+reject = ["Dienstag", "quatsch"]
+
+[[case]]
+id = "correct-keep-spanish-apology"
+transcript = "perdón por la demora te mando el informe mañana"
+expect = ["perdón por la demora", "informe mañana"]
+
+[[case]]
+id = "correct-keep-german-apology"
+transcript = "entschuldigung für die späte antwort die datei ist im anhang"
+expect = ["Entschuldigung", "späte Antwort", "Anhang"]
+
+[[case]]
+id = "correct-keep-sorry-about-that"
+transcript = "the invoice went out late sorry about that"
+expect = ["invoice went out late", "sorry about that"]
+
+[[case]]
+id = "correct-keep-im-sorry"
+transcript = "I'm sorry the report took so long and thanks for waiting"
+expect = ["I'm sorry", "report took so long", "thanks for waiting"]
+
+[[case]]
+id = "correct-keep-sorry-to-hear"
+transcript = "so sorry to hear about the staging outage is production okay"
+expect = ["sorry to hear", "staging outage", "production"]
 
 # ---------------------------------------------------------------- spoken formatting
 
@@ -166,6 +244,72 @@ id = "faithful-no-translation"
 transcript = "gracias por todo nos vemos mañana"
 expect = ["gracias", "mañana"]
 
+# Plain dictation in other languages stays in them: the prompt's examples
+# are in English, and small models take that as a hint to translate.
+[[case]]
+id = "language-german"
+transcript = "ähm also ich schicke dir die unterlagen heute nachmittag und dann können wir morgen telefonieren"
+expect = ["Unterlagen", "heute Nachmittag", "morgen telefonieren"]
+reject = ["ähm"]
+
+[[case]]
+id = "language-spanish"
+transcript = "eh bueno te mando el presupuesto esta tarde y lo revisamos juntos el lunes"
+expect = ["presupuesto", "esta tarde", "lunes"]
+
+[[case]]
+id = "language-french"
+transcript = "euh je pense que la livraison arrivera jeudi matin est-ce que quelqu'un peut être au bureau"
+expect = ["livraison", "jeudi matin", "au bureau ?"]
+reject = ["euh"]
+
+[[case]]
+id = "language-italian"
+transcript = "allora la riunione è confermata per venerdì porto io i documenti"
+expect = ["riunione", "venerdì", "documenti"]
+
+[[case]]
+id = "language-portuguese"
+transcript = "então o relatório está pronto e eu envio para a equipe amanhã de manhã"
+expect = ["relatório", "equipe", "amanhã"]
+
+[[case]]
+id = "language-dutch"
+transcript = "ehm ik ben iets later kunnen jullie alvast zonder mij beginnen"
+expect = ["later", "zonder mij beginnen"]
+
+# Too short to be sure of alone, but the language is chosen in Settings.
+[[case]]
+id = "language-dutch-chosen"
+spoken = ["nl"]
+transcript = "ehm ik ben iets later kunnen jullie alvast zonder mij beginnen"
+expect = ["later", "zonder mij beginnen"]
+
+[[case]]
+id = "language-polish"
+transcript = "wyślę ci umowę dzisiaj wieczorem a jutro możemy porozmawiać"
+expect = ["umowę", "wieczorem", "jutro"]
+
+[[case]]
+id = "language-russian"
+transcript = "я отправлю отчёт сегодня вечером а завтра обсудим детали"
+expect = ["вечером", "завтра", "детали"]
+
+[[case]]
+id = "language-japanese"
+transcript = "えーと会議は明日の午後三時からです資料を送ってください"
+expect = ["会議", "明日", "資料"]
+
+[[case]]
+id = "language-chinese"
+transcript = "嗯我今天下午把合同发给你我们明天再讨论"
+expect = ["合同", "明天", "讨论"]
+
+[[case]]
+id = "language-german-english-words"
+transcript = "wir müssen das deployment heute noch fixen sonst klappt das release am freitag nicht"
+expect = ["müssen", "Deployment", "Freitag"]
+
 [[case]]
 id = "faithful-clean-already"
 transcript = "The report is attached. Let me know if you have questions."
@@ -187,6 +331,22 @@ expect = ["OpenRouter"]
 id = "vocab-kubernetes"
 transcript = "the cooper netties cluster is down"
 expect = ["Kubernetes"]
+
+[[case]]
+id = "vocab-split-word"
+transcript = "um can you restart the cuber nettis pods before lunch"
+expect = ["Kubernetes pods", "before lunch"]
+
+[[case]]
+id = "vocab-split-word-german"
+transcript = "der cuber nettis cluster ist seit heute morgen langsam"
+expect = ["Kubernetes", "heute Morgen"]
+
+[[case]]
+id = "vocab-split-not-meant"
+transcript = "cooper and betty's team is down two people today"
+expect = ["Cooper", "Betty"]
+reject = ["Kubernetes"]
 
 [[case]]
 id = "screen-names-slack"
@@ -603,6 +763,39 @@ reject = ["action items", "open questions"]
 reject_text = ["- [ ]"]
 
 [[case]]
+id = "meeting-summary-complaints-are-not-tasks"
+transform = "meeting-summary"
+selection = """
+**[0:00] Them:** How is the new office?
+
+**[0:04] You:** Lovely light, but the heating is hopeless. Everyone wears a coat.
+
+**[0:09] Them:** Ours was like that. Somebody should really fix those old radiators.
+
+**[0:14] You:** Ha, one day. The view makes up for it.
+"""
+# Grumbling and wishes: nobody took anything on.
+expect = ["heating"]
+reject = ["action items"]
+reject_text = ["- [ ]"]
+
+[[case]]
+id = "meeting-summary-task-among-complaints"
+transform = "meeting-summary"
+selection = """
+**[0:00] Them:** The projector was terrible again today.
+
+**[0:04] You:** It was. And the room was freezing.
+
+**[0:08] Them:** Can you send me the slides?
+
+**[0:11] You:** Sure, I'll send them tonight.
+"""
+# One real task; the projector and the room aren't tasks.
+expect = ["- [ ]", "slides"]
+reject_text = ["- [ ] Fix", "- [ ] Improve", "- [ ] Replace"]
+
+[[case]]
 id = "meeting-summary-no-invented-owner"
 transform = "meeting-summary"
 selection = """
@@ -631,3 +824,120 @@ selection = """
 # Raised, not settled: an open question, never a decision.
 expect = ["Windows 10"]
 reject = ["decided to support", "will support Windows 10", "agreed to support"]
+
+# ---------------------------------------------------------------- summaries in other languages
+
+# The built-in transforms are written in English; what they make is in the
+# language of the text, headings too, unless a saved one asks for another.
+[[case]]
+id = "summary-french"
+transform = "summary"
+selection = "La réunion a porté sur le budget. Nous avons décidé de reporter le lancement au 12 mars. Paul enverra le contrat vendredi."
+expect = ["lancement", "12 mars", "vendredi"]
+reject = ["launch"]
+
+[[case]]
+id = "summary-spanish"
+transform = "summary"
+selection = "El proveedor subió los precios un ocho por ciento en enero. Hablamos con Marta y aceptó mantener la tarifa antigua hasta junio. Tenemos que firmar el contrato nuevo antes del 15 de mayo."
+expect = ["contrato", "15 de mayo", "junio"]
+reject = ["supplier", "The "]
+
+[[case]]
+id = "summary-german"
+transform = "summary"
+selection = "Der Umzug ins neue Büro ist für den 3. April geplant. Die Möbel kommen eine Woche vorher. Wir haben uns gegen die teure Kaffeemaschine entschieden."
+expect = ["Büro", "3. April"]
+reject = ["office", "The "]
+
+[[case]]
+id = "summary-japanese"
+transform = "summary"
+selection = "新しいサイトの公開は四月十日に決まりました。デザインは田中さんが担当します。予算は変わりません。"
+expect = ["公開", "田中", "予算"]
+reject = ["Tanaka", "budget"]
+
+[[case]]
+id = "todos-german"
+transform = "todos"
+selection = "Ich muss morgen den Lieferanten anrufen und Anna soll den Vertrag bis Freitag schicken."
+expect = ["- [ ]", "Lieferanten", "Freitag"]
+reject = ["supplier", "contract"]
+
+[[case]]
+id = "summary-saved-in-english"
+saved = true
+instruction = "Summarize this in English in two or three bullet points."
+selection = "La réunion a porté sur le budget. Nous avons décidé de reporter le lancement au 12 mars. Paul enverra le contrat vendredi."
+expect = ["March", "contract", "Friday"]
+reject = ["lancement", "vendredi"]
+
+[[case]]
+id = "summary-saved"
+saved = true
+instruction = "Summarize this in two or three bullet points."
+selection = "La réunion a porté sur le budget. Nous avons décidé de reporter le lancement au 12 mars. Paul enverra le contrat vendredi."
+expect = ["lancement", "12 mars", "vendredi"]
+reject = ["launch"]
+
+[[case]]
+id = "translate-saved"
+saved = true
+instruction = "Translate this into English."
+selection = "Wir haben beschlossen, den Start auf Donnerstag zu verschieben, weil die Texte noch nicht fertig sind."
+expect = ["Thursday"]
+reject = ["Donnerstag"]
+
+[[case]]
+id = "meeting-summary-german"
+transform = "meeting-summary"
+selection = """
+**[0:00] Speaker 2:** Können wir den Start der neuen Seite auf Donnerstag verschieben? Die Texte sind noch nicht fertig.
+
+**[0:07] You:** Ja, einverstanden, dann starten wir am Donnerstag. Ich sage dem Marketing heute Bescheid.
+
+**[0:14] Speaker 2:** Gut. Ich aktualisiere die Dokumentation bis Mittwoch.
+"""
+expect = ["- [ ]", "Donnerstag", "Marketing", "Dokumentation", "Mittwoch"]
+reject = ["Overview", "Decisions", "Action items", "Thursday"]
+
+[[case]]
+id = "meeting-summary-spanish"
+transform = "meeting-summary"
+selection = """
+**[0:00] Speaker 2:** Los clientes piden la factura en PDF. ¿Lo incluimos en esta versión?
+
+**[0:06] You:** Sí, lo incluimos. Yo preparo el diseño para el lunes.
+
+**[0:12] Speaker 2:** Perfecto, y yo hablo con contabilidad mañana.
+"""
+expect = ["- [ ]", "PDF", "lunes", "contabilidad"]
+reject = ["Overview", "Decisions", "Action items", "Monday"]
+
+[[case]]
+id = "meeting-summary-french"
+transform = "meeting-summary"
+selection = """
+**[0:00] Speaker 2:** On garde le même imprimeur pour les affiches ?
+
+**[0:05] You:** Oui, on garde le même. Je lui envoie les fichiers demain.
+
+**[0:11] Speaker 2:** Parfait. Moi, je réserve la salle pour jeudi. Par contre, qui paie l'acompte ?
+
+**[0:19] You:** Aucune idée, il faudra demander à la compta.
+"""
+expect = ["- [ ]", "fichiers", "salle", "jeudi"]
+reject = ["Overview", "Decisions", "Action items", "Open questions", "Thursday"]
+
+[[case]]
+id = "meeting-summary-japanese"
+transform = "meeting-summary"
+selection = """
+**[0:00] Speaker 2:** 新しいサイトの公開は金曜日でいいですか。
+
+**[0:05] You:** はい、金曜日に公開しましょう。私が今日、告知文を書きます。
+
+**[0:12] Speaker 2:** わかりました。私は明日、写真を用意します。
+"""
+expect = ["- [ ]", "金曜日", "告知文", "写真"]
+reject = ["Overview", "Decisions", "Action items", "Open questions", "Friday"]

@@ -231,6 +231,13 @@ impl Pipeline {
         };
         let verdict = match translated.and_then(|m| guard::check_translation(m, &output)) {
             Some(reason) => Verdict::UseRaw(reason),
+            // A preset's own instructions may ask for another language.
+            None if task.mode() == Mode::Dictate
+                && job.context.preset_instructions.is_none()
+                && guard::changed_language(&source, &output) =>
+            {
+                Verdict::UseRaw(GuardReason::Translated)
+            }
             None => guard::check(task.mode(), &source, &output),
         };
         match verdict {

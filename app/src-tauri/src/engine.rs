@@ -475,6 +475,11 @@ pub fn build(settings: &Settings) -> Result<Engine, String> {
                 Vec::new()
             },
             snippets: settings.snippets.clone(),
+            spoken: if settings.general.languages.is_empty() {
+                settings.general.language.iter().cloned().collect()
+            } else {
+                settings.general.languages.clone()
+            },
             mixed_languages: SttHints {
                 language: settings.general.language.clone(),
                 languages: settings.general.languages.clone(),

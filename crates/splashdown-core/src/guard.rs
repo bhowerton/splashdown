@@ -17,6 +17,8 @@ pub enum GuardReason {
     LostSnippet,
     /// A dictated question came back as a statement: the model answered it.
     AnsweredQuestion,
+    /// The dictation came back in another language.
+    Translated,
 }
 
 impl GuardReason {
@@ -26,6 +28,7 @@ impl GuardReason {
             GuardReason::LengthOutOfRange => "AI changed the length too much",
             GuardReason::LostSnippet => "AI dropped a snippet",
             GuardReason::AnsweredQuestion => "AI answered the question instead of typing it",
+            GuardReason::Translated => "AI changed the language",
         }
     }
 }
@@ -79,6 +82,50 @@ pub fn check(mode: Mode, source: &str, output: &str) -> Verdict {
     }
 
     Verdict::Accept(text)
+}
+
+/// Words (or characters, in scripts written without spaces) a cleanup needs
+/// before its language is judged.
+const LEAST_FOR_LANGUAGE: usize = 4;
+/// The share of a cleanup's words that were said, below which it may be a
+/// translation. A real cleanup keeps nearly all of them.
+const KEPT_WORDS: f32 = 0.4;
+
+/// Whether `output` is a cleanup of `source` in another language: few of its
+/// words were said, and it reads like a different language. It takes both,
+/// so neither a wrong guess about a short text nor heavy rewording is enough
+/// alone. Nothing here depends on which languages they are.
+pub fn changed_language(source: &str, output: &str) -> bool {
+    let said: std::collections::HashSet<String> = units(source).into_iter().collect();
+    let wrote = units(output);
+    if wrote.len() < LEAST_FOR_LANGUAGE {
+        return false;
+    }
+    let kept = wrote.iter().filter(|w| said.contains(*w)).count() as f32;
+    if kept >= wrote.len() as f32 * KEPT_WORDS {
+        return false;
+    }
+    let language = |text| {
+        crate::conversation::detector()
+            .detect(text)
+            .map(|info| info.lang())
+    };
+    matches!((language(source), language(output)), (Some(a), Some(b)) if a != b)
+}
+
+/// The words of `text` without the numbers (written as words or digits in
+/// any language), with each character of a script written without spaces on
+/// its own.
+fn units(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for word in words(text) {
+        if word.chars().any(crate::spoken::unspaced) {
+            out.extend(word.chars().map(String::from));
+        } else if word.chars().any(char::is_alphabetic) {
+            out.push(word);
+        }
+    }
+    out
 }
 
 /// How a translation's length may compare with what it translates, in
@@ -158,7 +205,7 @@ pub fn partial(mode: Mode, source: &str, earlier: &[String], so_far: &str) -> Pa
     if mode != Mode::Dictate {
         return Partial::Show;
     }
-    if text.chars().count() as f32 > longest_cleanup(source) {
+    if text.chars().count() as f32 > longest_cleanup(source) || changed_language(source, text) {
         Partial::Stop
     } else if has_question(source) && !text.contains(QUESTION_MARKS) {
         Partial::Wait
@@ -324,6 +371,56 @@ fn normalize(output: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cleanup_in_another_language_is_noticed() {
+        for (said, wrote) in [
+            (
+                "la reunión es el martes perdón el miércoles a las diez",
+                "The meeting is on Wednesday at 10.",
+            ),
+            (
+                "entschuldigung für die späte antwort die datei ist im anhang",
+                "Sorry for the late reply. The file is attached.",
+            ),
+            (
+                "嗯我今天下午把合同发给你我们明天再讨论",
+                "I'll send you the contract this afternoon and we can discuss it tomorrow.",
+            ),
+            (
+                "can you send me the notes from the call this afternoon",
+                "¿Puedes enviarme las notas de la llamada de esta tarde?",
+            ),
+        ] {
+            assert!(changed_language(said, wrote), "{wrote}");
+        }
+    }
+
+    #[test]
+    fn a_cleanup_in_the_same_language_is_left_alone() {
+        for (said, wrote) in [
+            (
+                "la reunión es el martes perdón el miércoles a las diez",
+                "La reunión es el miércoles a las 10.",
+            ),
+            (
+                "fifty thousand scratch that sixty thousand dollars by three thirty",
+                "$60,000 by 3:30",
+            ),
+            (
+                "wir müssen das deployment heute noch fixen",
+                "Wir müssen das Deployment heute noch fixen.",
+            ),
+            (
+                "えーと会議は明日の午後三時からです",
+                "会議は明日の午後3時からです。",
+            ),
+            ("no", "No."),
+            ("um the cuber nettis thing", "Kubernetes"),
+        ] {
+            assert!(!changed_language(said, wrote), "{wrote}");
+        }
+    }
 
     #[test]
     fn a_translation_is_judged_by_length_against_what_it_translates() {

@@ -208,9 +208,18 @@ fn part_request(
     window: usize,
     notes: Notes,
 ) -> TextRequest {
-    let system = filled(PART_SYSTEM, about)
+    let mut system = filled(PART_SYSTEM, about)
         .replace("{PART}", &number.to_string())
         .replace("{PARTS}", &of.to_string());
+    // What's written from the notes can only keep the language if they do.
+    if let Some(language) = crate::language::written_in(part)
+        .filter(|language| *language != "en")
+        .and_then(crate::language::english_name)
+    {
+        system.push_str(&format!(
+            "\n\nThis part of the text is in {language}: write your notes in {language} too, and never translate what was said."
+        ));
+    }
     let mut user = blocks(instruction, part, about);
     // The job once more, after the task: only for a transcript, whose
     // lines say who spoke.
@@ -465,9 +474,14 @@ pub async fn condense(
 /// Each note names its speaker, which the summary must carry over: a list
 /// of tasks with no names reads as all the user's own.
 pub fn summary_input(notes: &str) -> String {
-    format!(
-        "The meeting was too long to read at once, so these are notes taken from each part of it, in order. Each is the time, who said it, and their words: what someone said they will do is theirs, so name them in its action item (\"You\" is the user).\n\n{notes}"
-    )
+    format!("{SUMMARY_PREFACE}{notes}")
+}
+
+const SUMMARY_PREFACE: &str = "The meeting was too long to read at once, so these are notes taken from each part of it, in order. Each is the time, who said it, and their words: what someone said they will do is theirs, so name them in its action item (\"You\" is the user).\n\n";
+
+/// `text` without what `summary_input` put before it: the user's own part.
+pub(crate) fn without_preface(text: &str) -> &str {
+    text.strip_prefix(SUMMARY_PREFACE).unwrap_or(text)
 }
 
 /// The notes on one part, which is cut in two (and those again) if the

@@ -184,7 +184,7 @@ pub fn needs_space(before: Option<char>, first: Option<char>) -> bool {
 
 /// Characters of scripts written without spaces between words, and
 /// full-width punctuation.
-pub(crate) fn unspaced(c: char) -> bool {
+pub fn unspaced(c: char) -> bool {
     matches!(c as u32,
         0x0E00..=0x0EFF   // Thai, Lao
         | 0x1000..=0x109F // Myanmar

@@ -408,6 +408,8 @@ mod tests {
             context: None,
             earlier: Vec::new(),
             screen: None,
+            spoken: Vec::new(),
+            saved: false,
             misheard: Vec::new(),
             transform: None,
             translate: None,

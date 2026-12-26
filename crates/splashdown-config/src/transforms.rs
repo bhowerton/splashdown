@@ -31,6 +31,15 @@ pub enum Place {
     Below,
 }
 
+impl Transform {
+    /// Whether the instruction is one of Splashdown's own, unchanged.
+    pub fn is_builtin(&self) -> bool {
+        builtin_transforms()
+            .iter()
+            .any(|t| t.instruction == self.instruction)
+    }
+}
+
 /// What a transform answers when there's nothing to do (To-dos on text
 /// without tasks). The text is then left as it was.
 pub const NOTHING_TO_DO: &str = "NONE";
@@ -54,7 +63,32 @@ pub fn tidy_answer(transform_id: &str, answer: &str) -> String {
     let mut out: Vec<String> = Vec::new();
     let mut section: Vec<String> = Vec::new();
     let flush = |section: &mut Vec<String>, out: &mut Vec<String>| {
-        let has_content = section.iter().skip(1).any(|line| !is_empty_item(line));
+        // The action items, whatever language their heading is in: one of
+        // them came with its checkbox.
+        let in_actions = section.iter().any(|line| line.starts_with("- [ ]"))
+            || section
+                .first()
+                .is_some_and(|h| h.to_lowercase().contains("action item"));
+        if in_actions {
+            for line in section.iter_mut() {
+                // Top-level bullets only: an indented one is a detail of the
+                // item above it, not a task of its own.
+                if let Some(rest) = line.strip_prefix("- ").or_else(|| line.strip_prefix("* "))
+                    && !rest.starts_with('[')
+                {
+                    *line = format!("- [ ] {rest}");
+                }
+            }
+        }
+        // A lone word under a later heading is "None" in some language
+        // ("Keine", "Ninguna"), not a decision or a question.
+        let said: Vec<&String> = section
+            .iter()
+            .skip(1)
+            .filter(|line| !is_empty_item(line))
+            .collect();
+        let nothing = !out.is_empty() && matches!(said.as_slice(), [only] if is_one_word(only));
+        let has_content = !said.is_empty() && !nothing;
         if has_content || !section.first().is_some_and(|h| h.starts_with('#')) {
             out.append(section);
         }
@@ -64,16 +98,7 @@ pub fn tidy_answer(transform_id: &str, answer: &str) -> String {
         if line.trim_start().starts_with('#') {
             flush(&mut section, &mut out);
         }
-        let in_actions = section
-            .first()
-            .is_some_and(|h| h.to_lowercase().contains("action item"));
-        // Top-level bullets only: an indented one is a detail of the item
-        // above it, not a task of its own.
-        let line = match line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")) {
-            Some(rest) if in_actions && !rest.starts_with('[') => format!("- [ ] {rest}"),
-            _ => line.to_string(),
-        };
-        section.push(line);
+        section.push(line.to_string());
     }
     flush(&mut section, &mut out);
     let text = out.join("\n");
@@ -87,6 +112,20 @@ pub fn tidy_answer(transform_id: &str, answer: &str) -> String {
         tidy.push('\n');
     }
     tidy.trim().to_string()
+}
+
+/// Whether a line is a single short word, bullet and period aside. Without
+/// spaces between words (Japanese, Chinese), a few characters.
+fn is_one_word(line: &str) -> bool {
+    let text = line
+        .trim_start_matches(|c: char| !c.is_alphanumeric())
+        .trim_end_matches(|c: char| !c.is_alphanumeric());
+    let longest = if text.chars().any(splashdown_core::spoken::unspaced) {
+        6
+    } else {
+        12
+    };
+    !text.contains(char::is_whitespace) && text.chars().count() <= longest
 }
 
 /// A line that says nothing: blank, a bare bullet or checkbox, or "None".
@@ -143,7 +182,7 @@ pub fn builtin_transforms() -> Vec<Transform> {
             "meeting-summary",
             "Meeting summary",
             Place::Below,
-            "Summarize this meeting transcript for someone who was in the meeting. Each turn says who spoke: \"You\" is the user; the others are named, numbered (\"Speaker 2\") or \"Them\" for the rest of the call. Use these headings, and leave out any heading with nothing under it: \"### Overview\" (two or three sentences), \"### Decisions\" (what was agreed, as bullet points), \"### Action items\" (one per line as a Markdown checkbox, \"- [ ] \" then the task, with who will do it and by when only when the transcript says so), and \"### Open questions\" (a question goes here only if nobody answered it before the meeting ended: if the transcript has the answer, leave it out). If the text starts with notes the user wrote during the meeting, they show what mattered to them: make sure the summary covers those points, taking the facts from the transcript. Use only what was said: never invent a decision, a task, an owner, a date or a number, don't change who said or did what, and keep names, dates and amounts exactly as they are.",
+            "Summarize this meeting transcript for someone who was in the meeting. Each turn says who spoke: \"You\" is the user; the others are named, numbered (\"Speaker 2\") or \"Them\" for the rest of the call. Use these headings, and leave out any heading with nothing under it: \"### Overview\" (two or three sentences), \"### Decisions\" (what was agreed, as bullet points), \"### Action items\" (one per line as a Markdown checkbox, \"- [ ] \" then the task, with who will do it and by when only when the transcript says so; a task is something somebody said they will do, or was asked to do: a complaint, an opinion or a wish (\"someone should fix that\") is not a task, and casual talk has none, so then leave this heading out), and \"### Open questions\" (a question goes here only if nobody answered it before the meeting ended: if the transcript has the answer, leave it out). If the text starts with notes the user wrote during the meeting, they show what mattered to them: make sure the summary covers those points, taking the facts from the transcript. Use only what was said: never invent a decision, a task, an owner, a date or a number, don't change who said or did what, and keep names, dates and amounts exactly as they are.",
         ),
         t(
             "email",
@@ -194,6 +233,29 @@ mod tests {
             ),
             "### Action items\n- [ ] Send the deck\n  - by Friday"
         );
+        // In another language, a task's own checkbox says which they are.
+        assert_eq!(
+            tidy_answer(
+                "meeting-summary",
+                "### Beschlüsse\n- Start am Donnerstag\n\n### Aufgaben\n- [ ] Marketing informieren\n- Raum buchen\n"
+            ),
+            "### Beschlüsse\n- Start am Donnerstag\n\n### Aufgaben\n- [ ] Marketing informieren\n- [ ] Raum buchen"
+        );
+        // "None" in other languages, but not a short overview.
+        assert_eq!(
+            tidy_answer(
+                "meeting-summary",
+                "### Resumen\nRepaso.\n\n### Decisiones\n- Lanzar el lunes\n\n### Preguntas abiertas\n- Ninguna.\n"
+            ),
+            "### Resumen\nRepaso.\n\n### Decisiones\n- Lanzar el lunes"
+        );
+        assert_eq!(
+            tidy_answer(
+                "meeting-summary",
+                "### 概要\n予算の話。\n\n### 決定事項\n特になし。\n"
+            ),
+            "### 概要\n予算の話。"
+        );
         // Other transforms are left as they are.
         assert_eq!(
             tidy_answer("summary", "### Decisions\nNone"),
@@ -209,6 +271,15 @@ mod tests {
         for answer in ["- [ ] Call none of them", "NONE of these", ""] {
             assert!(!is_nothing_to_do(answer), "{answer}");
         }
+    }
+
+    #[test]
+    fn an_edited_builtin_is_the_user_s_own() {
+        let mut summary = builtin_transforms().remove(1);
+        summary.name = "Recap".into();
+        assert!(summary.is_builtin());
+        summary.instruction.push_str(" In English.");
+        assert!(!summary.is_builtin());
     }
 
     #[test]

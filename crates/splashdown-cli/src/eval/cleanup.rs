@@ -29,6 +29,12 @@ pub(super) struct CleanupCase {
     /// (`[word, heard]`), as learned from corrections.
     #[serde(default)]
     pub(super) misheard: Vec<[String; 2]>,
+    /// The languages chosen in Settings (default: detected automatically).
+    #[serde(default)]
+    pub(super) spoken: Vec<String>,
+    /// The instruction is one the user saved as a transform, not spoken.
+    #[serde(default)]
+    pub(super) saved: bool,
     /// A built-in transform's id: its instruction is used on `selection`.
     pub(super) transform: Option<String>,
     /// A language to translate into, with the app's translate instruction
@@ -76,11 +82,13 @@ impl CleanupCase {
             context: PromptContext {
                 // A built-in transform runs by name in the app: its
                 // instruction is a saved one, not something said.
-                saved_instruction: self.transform.is_some(),
+                saved_instruction: self.saved || self.transform.is_some(),
+                builtin_instruction: self.transform.is_some(),
                 preset_instructions: self.preset.clone(),
                 app_name: self.app.clone(),
                 field_text: self.context.clone(),
                 earlier: self.earlier.clone(),
+                spoken: self.spoken.clone(),
                 user_name: Some("Alex".into()),
                 vocabulary: ["Tauri", "OpenRouter", "Kubernetes"]
                     .into_iter()

@@ -6,8 +6,9 @@
 #   splashdown-cli eval instruct --ai local
 #   splashdown-cli eval instruct --ai openrouter --filter week
 #
-# The texts are in eval/instruct/. `meeting-hour.md` and `week-long.md` are
-# longer than the built-in model reads at once, so they're read in parts.
+# The texts are in eval/instruct/. `meeting-hour.md`, `week-long.md` and
+# `meeting-long-german.md` are longer than the built-in model reads at
+# once, so they're read in parts.
 #
 # [instructions] holds the ready-made hooks' instructions, word for word
 # as `HOOK_STARTERS` in app/ui/settings/actions.js has them (a test keeps
@@ -235,6 +236,26 @@ not = [
 ]
 max_under = { "Action items" = 9, "Decisions" = 3 }
 never = ["the user"]
+
+# Forty minutes in German: the notes taken from each part and the summary
+# written from them stay in German, the headings too.
+[[case]]
+id = "summary-long-german"
+kind = "meeting"
+file = "meeting-long-german.md"
+transform = "meeting-summary"
+summary = true
+want = [
+  { has = ["18. November"] },
+  { has = ["- [ ]", "Preise", "Mittwoch"] },
+  { has = ["- [ ]", "Kundendienst", "morgen"] },
+  { has = ["- [ ]", "Warteliste", "Donnerstag"] },
+  { has = ["- [ ]", "Preisseite", "Freitag"] },
+  { has = ["- [ ]", "Raum", "20. November"] },
+  { has = ["Lena", "Preisseite"] },
+  { has = ["Miriam", "Warteliste"] },
+]
+never = ["Overview", "Decisions", "Action items", "Open questions", "Wednesday", "pricing", "waitlist"]
 
 # ---------------------------------------------------------------- a note from the phone
 

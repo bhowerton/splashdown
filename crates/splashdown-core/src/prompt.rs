@@ -30,6 +30,9 @@ pub struct PromptContext {
     pub clipboard: Option<String>,
     /// Languages the user mixes, by name (two or more, or none).
     pub mixed_languages: Vec<&'static str>,
+    /// The languages the user chose to speak (tags such as "de"), in Settings
+    /// or in the preset. Empty: detected automatically.
+    pub spoken: Vec<String>,
     /// What the user dictated into the same app in the last few minutes,
     /// oldest first, for reference ("it", "that", a sentence carried on).
     pub earlier: Vec<String>,
@@ -43,6 +46,9 @@ pub struct PromptContext {
     /// read aloud or write a draft. Read as one, its result is thrown
     /// away, and a meeting was left with no summary.
     pub saved_instruction: bool,
+    /// The saved instruction is one of Splashdown's own, as it came: written
+    /// in English, but its result belongs in the language of the text.
+    pub builtin_instruction: bool,
 }
 
 /// How much the cleanup pass changes plain dictation. Instructions and
@@ -123,7 +129,7 @@ pub struct Prompt {
 const CLEANUP_RULES: &str = "\
 1. Fix punctuation, capitalization and obvious speech-recognition errors. When a word sounds like one in the vocabulary list, use the vocabulary spelling.
 2. Remove filler words (um, uh, er, \"you know\", \"like\" used as filler), stutters and accidentally repeated words. Hedges and opinions such as \"I think\", \"maybe\" or \"probably\" are real words: keep them.
-3. Apply self-corrections: when the speaker corrects themselves (\"no wait\", \"I mean\", \"actually\", \"scratch that\"), keep only the corrected version; the corrected-away words must not appear.
+3. Apply self-corrections, in whatever language the speaker uses: when they correct themselves (\"no wait\", \"I mean\", \"actually\", \"scratch that\", or \"sorry\" and then a replacement), keep only the corrected version, the one said last; the corrected-away words must not appear. An apology is not a correction: keep it.
 4. Keep existing line breaks and list items. Spoken formatting commands, in whatever language the speaker uses, become formatting and never appear as words: \"new line\" is a line break, \"new paragraph\" a blank line, \"bullet point\" or \"numbered list\" a list. Spoken punctuation such as \"comma\", \"period\", \"question mark\" or \"dash\" (a hyphen, -) becomes the mark when clearly meant as punctuation.
 Write numbers the way a person typing would, as part of fixing the transcript, not rewording it: digits for times with minutes or am/pm (\"3:30\", \"3 pm\"), dates, money, percentages (\"20%\"), measurements, phone numbers, versions, addresses and counts of 10 and over (\"forty seats\" is \"40 seats\"); words for an hour alone (\"at three\", \"four o'clock\") and small counts in ordinary prose (\"two of us\") and in figures of speech (\"one of these days\", \"a million thanks\"). Never change a number's value.";
 
@@ -146,6 +152,9 @@ Sorry for the late reply. The file is attached.
 
 <transcript>call me at five no wait six tonight</transcript>
 Call me at six tonight.
+
+<transcript>the keys are at the front sorry the back desk</transcript>
+The keys are at the back desk.
 
 <transcript>got it new paragraph I will send the slides tomorrow</transcript>
 Got it.
@@ -211,6 +220,31 @@ const MESSAGE_RULES: &str = "\
 
 /// Builds the prompt for `task`.
 pub fn build(task: PromptTask<'_>, ctx: &PromptContext) -> Prompt {
+    // Splashdown's own instructions are in English, and without being told
+    // otherwise small models write what they make of any text in English.
+    let translated_into = match task {
+        PromptTask::Transform { selection, .. } if ctx.builtin_instruction => {
+            other_language(selection)
+        }
+        _ => None,
+    };
+    let in_language;
+    let task = match (task, translated_into) {
+        (
+            PromptTask::Transform {
+                selection,
+                instruction,
+            },
+            Some(name),
+        ) => {
+            in_language = headings_in(instruction, name);
+            PromptTask::Transform {
+                selection,
+                instruction: &in_language,
+            }
+        }
+        (task, _) => task,
+    };
     let (template, blocks): (&str, Vec<(&str, &str)>) = match task {
         PromptTask::Cleanup { transcript } => (CLEANUP_SYSTEM, vec![("transcript", transcript)]),
         PromptTask::Instruct {
@@ -240,6 +274,21 @@ pub fn build(task: PromptTask<'_>, ctx: &PromptContext) -> Prompt {
         None => system.replace("\n\nBest,\n{NAME}", ""),
     };
     system.push_str(&context_section(task.mode(), ctx));
+    // Last, where small models heed it: given examples in English, the
+    // built-in one turned Spanish, French and German into English.
+    if let PromptTask::Cleanup { transcript } = task {
+        system.push_str(&language_section(transcript, ctx));
+    }
+    // One the user wrote may ask for a language, so it's only told gently.
+    if let PromptTask::Transform { selection, .. } = task
+        && ctx.saved_instruction
+        && !ctx.builtin_instruction
+        && let Some(name) = other_language(selection)
+    {
+        system.push_str(&format!(
+            "\n\nThe selection is in {name}. Write the result in {name} too, not in English, unless the instruction asks for another language."
+        ));
+    }
 
     // The output budget follows what the user said or selected, not the
     // field text. An instruction may work on the clipboard ("summarize
@@ -251,7 +300,7 @@ pub fn build(task: PromptTask<'_>, ctx: &PromptContext) -> Prompt {
     let field = ctx.field_text.as_deref().filter(|t| !t.trim().is_empty());
     let clipboard = ctx.clipboard.as_deref().filter(|t| !t.trim().is_empty());
     let earlier = earlier_text(ctx);
-    let user = earlier
+    let mut user = earlier
         .as_deref()
         .map(|text| ("earlier", text))
         .into_iter()
@@ -263,6 +312,11 @@ pub fn build(task: PromptTask<'_>, ctx: &PromptContext) -> Prompt {
         .map(|(tag, text)| tagged(tag, text))
         .collect::<Vec<_>>()
         .join("\n\n");
+    if let Some(name) = translated_into {
+        user.push_str(&format!(
+            "\n\nThe selection is in {name}: write the whole result in {name}, headings too. Keep people's names and labels (\"You\", \"Speaker 2\") as they are."
+        ));
+    }
     Prompt {
         system,
         user,
@@ -302,6 +356,77 @@ fn earlier_text(ctx: &PromptContext) -> Option<String> {
         .collect();
     (!parts.is_empty()).then(|| parts.join("\n\n"))
 }
+
+/// What a cleanup is told about the language of `transcript` when it isn't
+/// English: which one, or, if that isn't clear, only to stay in it. A wrong
+/// name would have it translated into that language.
+fn language_section(transcript: &str, ctx: &PromptContext) -> String {
+    use crate::language::{base, english_name, spoken_in};
+    // Several languages are described in `context_section`.
+    if ctx.mixed_languages.len() > 1 {
+        return String::new();
+    }
+    let spoken: Vec<String> = ctx.spoken.iter().map(|l| base(l)).collect();
+    let (language, sure) = match (spoken_in(transcript), spoken.as_slice()) {
+        // Clear from the text, whatever was chosen.
+        (Some((language, true)), _) => (language, true),
+        // Too short to tell alone: the one language they speak, or the
+        // likeliest if they speak it.
+        (_, [only]) => (only.as_str(), true),
+        (Some((language, _)), several) => (language, several.iter().any(|l| l == language)),
+        (None, _) => return String::new(),
+    };
+    if language == "en" {
+        return String::new();
+    }
+    let told = match english_name(language).filter(|_| sure) {
+        Some(name) => format!(
+            "\n\nThe transcript is in {name}. Every rule above applies to {name} just the same, and the cleaned text must be in {name} too, not English, unless the formatting preferences ask for another language."
+        ),
+        None => "\n\nThe transcript may not be in English. Every rule above applies to its language just the same, and the cleaned text must be in the language of the transcript, not translated, unless the formatting preferences ask for another language.".to_string(),
+    };
+    format!("{told}{OTHER_LANGUAGE_EXAMPLES}")
+}
+
+/// The language of the text a saved instruction is run on, by its English
+/// name, when that's clear and isn't English.
+fn other_language(selection: &str) -> Option<&'static str> {
+    crate::language::written_in(crate::instruct::without_preface(selection))
+        .filter(|language| *language != "en")
+        .and_then(crate::language::english_name)
+}
+
+/// `instruction` with the headings it gives (`"### Overview"`) asked for in
+/// the language called `name`. Given them in English and told to translate
+/// them, small models mostly copied them.
+fn headings_in(instruction: &str, name: &str) -> String {
+    let mut parts = instruction.split("\"### ");
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        match part.split_once('"') {
+            Some((heading, rest)) => {
+                out.push_str(&format!("\"### \" and the {name} for \"{heading}\"{rest}"));
+            }
+            None => out.push_str(&format!("\"### {part}")),
+        }
+    }
+    out
+}
+
+/// With every example in English, small models write English whatever they
+/// were told. In more than one language, so they show staying in the
+/// transcript's rather than writing in one of these.
+const OTHER_LANGUAGE_EXAMPLES: &str = "
+
+Examples in other languages:
+<transcript>eh el tren sale a las ocho no espera a las nueve</transcript>
+El tren sale a las nueve.
+
+<transcript>ähm kannst du mir die datei schicken</transcript>
+Kannst du mir die Datei schicken?
+
+<transcript>えっと駅で会いましょう</transcript>
+駅で会いましょう。";
 
 fn context_section(mode: Mode, ctx: &PromptContext) -> String {
     let mut out = String::new();
@@ -505,6 +630,89 @@ fn max_tokens_for(mode: Mode, input_tokens: usize) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_builtin_instruction_s_result_is_in_the_text_s_language() {
+        const GERMAN: &str = "Können wir den Start der neuen Seite auf Donnerstag verschieben? Die Texte sind noch nicht fertig.";
+        const ENGLISH: &str =
+            "Can we move the launch of the new page to Thursday? The copy isn't ready yet.";
+        const ASK: &str = "Use \"### Overview\" (two sentences) and \"### Decisions\".";
+        let prompt = |selection, saved, builtin| {
+            build(
+                PromptTask::Transform {
+                    selection,
+                    instruction: ASK,
+                },
+                &PromptContext {
+                    saved_instruction: saved,
+                    builtin_instruction: builtin,
+                    ..PromptContext::default()
+                },
+            )
+        };
+        let own = prompt(GERMAN, true, true);
+        assert!(
+            own.user
+                .contains("\"### \" and the German for \"Overview\" (two sentences)")
+        );
+        assert!(own.user.contains("write the whole result in German"));
+        // Notes taken from a long meeting come after a few words of English.
+        let notes = crate::instruct::summary_input(GERMAN);
+        let long = prompt(&notes, true, true);
+        assert!(long.user.contains("write the whole result in German"));
+        // One the user saved keeps its words, and may ask for a language.
+        let theirs = prompt(GERMAN, true, false);
+        assert!(theirs.user.contains(ASK));
+        assert!(
+            theirs
+                .system
+                .contains("unless the instruction asks for another language")
+        );
+        // Something said, or English text: nothing changes.
+        assert!(!prompt(GERMAN, false, false).system.contains("is in German"));
+        assert_eq!(prompt(ENGLISH, true, true), prompt(ENGLISH, false, false));
+    }
+
+    #[test]
+    fn a_cleanup_is_told_to_stay_in_its_language() {
+        let system = |transcript| {
+            build(
+                PromptTask::Cleanup { transcript },
+                &PromptContext::default(),
+            )
+            .system
+        };
+        let german = system(
+            "ich schicke dir die unterlagen heute nachmittag und dann können wir morgen telefonieren",
+        );
+        assert!(german.contains("The transcript is in German."), "{german}");
+        // Too short to be sure of: no language is named.
+        let short = system("gracias por todo nos vemos mañana");
+        assert!(short.contains("the language of the transcript, not translated"));
+        assert!(!short.contains("The transcript is in"));
+        // Unless it's the one the user chose, which then settles it.
+        let chosen = PromptContext {
+            spoken: vec!["es-MX".into()],
+            ..PromptContext::default()
+        };
+        let task = |transcript| PromptTask::Cleanup { transcript };
+        assert!(
+            build(task("gracias por todo nos vemos mañana"), &chosen)
+                .system
+                .contains("The transcript is in Spanish.")
+        );
+        assert!(
+            build(
+                task("ich schicke dir die unterlagen heute nachmittag"),
+                &chosen
+            )
+            .system
+            .contains("The transcript is in German.")
+        );
+        let english = system("can you send me the notes from the call this afternoon");
+        assert!(!english.contains("The transcript is in"));
+        assert!(!english.contains("may not be in English"));
+    }
 
     #[test]
     fn clipboard_is_a_reference_block() {

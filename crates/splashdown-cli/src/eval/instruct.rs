@@ -341,6 +341,7 @@ async fn summarize(
             // As the app runs a transform by name.
             context: PromptContext {
                 saved_instruction: true,
+                builtin_instruction: true,
                 ..PromptContext::default()
             },
         })

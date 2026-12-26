@@ -187,6 +187,7 @@ impl Controller {
                     // A transform by name, with nothing said on top, is its own
                     // saved instruction: not a spoken command to interpret.
                     saved_instruction: !id.is_empty() && extra.is_none(),
+                    builtin_instruction: transform.is_builtin(),
                     ..engine.context.clone()
                 },
             },
@@ -569,7 +570,7 @@ impl Controller {
         if !has_model {
             return self.notice(
                 Tone::Warning,
-                "Translating needs an AI model: choose one in Settings → AI Models",
+                "Translating needs an AI model: choose one in Settings → Models & spending",
             );
         }
         if let Err(e) = self.start_external() {
@@ -593,7 +594,7 @@ impl Controller {
         let Some(model) = engine.pipeline_for(&preset).answer_model() else {
             return self.notice(
                 Tone::Warning,
-                "Translating needs an AI model: choose one in Settings → AI Models",
+                "Translating needs an AI model: choose one in Settings → Models & spending",
             );
         };
         let context = splashdown_core::ask::AskContext {
