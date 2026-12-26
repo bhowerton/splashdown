@@ -65,7 +65,7 @@ jobs:
         run: |
           [ -d target ] || exit 0
           find target -type d \( -name sherpa-onnx-prebuilt -o -name 'sherpa-onnx-sys-*' \) -prune -exec rm -rf {} +
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-binstall
       - name: Install the Tauri CLI
@@ -116,7 +116,7 @@ jobs:
           # The fast local-model helper builds outside target\ (a short
           # path; see scripts/package-win.ps1).
           cache-directories: ${{ runner.temp }}\llm
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-binstall
       # Installed after the cache step, so they're saved with it.
