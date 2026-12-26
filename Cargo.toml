@@ -52,6 +52,20 @@ all = { level = "warn", priority = -1 }
 # Every `unsafe` block and impl states why it is sound.
 undocumented_unsafe_blocks = "warn"
 
+# The reading voice is made while it plays: unoptimized, it takes twice as
+# long to make as to hear, and breaks up.
+[profile.dev.package]
+ptts = { opt-level = 3 }
+xn = { opt-level = 3 }
+xn-gemm = { opt-level = 3 }
+xn-gemm-common = { opt-level = 3 }
+xn-gemm-f16 = { opt-level = 3 }
+xn-gemm-f32 = { opt-level = 3 }
+half = { opt-level = 3 }
+pulp = { opt-level = 3 }
+rayon = { opt-level = 3 }
+rayon-core = { opt-level = 3 }
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
