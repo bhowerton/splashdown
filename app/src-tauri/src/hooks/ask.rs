@@ -107,6 +107,7 @@ pub(super) fn write(
         title: happened.note.as_ref().map(|n| n.title.clone()),
         user_name: setup.user_name,
         today: splashdown_core::prompt::today(Local::now().date_naive()),
+        ready_made: splashdown_config::is_ready_made(instruction),
     };
     let model = setup.model;
     let result = tauri::async_runtime::block_on(instruct::run(

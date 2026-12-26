@@ -122,6 +122,8 @@ The text goes to the AI that follows your instructions (Settings → Models & sp
 
 A cloud AI is agreed to once for each hook. Saving a hook while a cloud AI follows your instructions asks first, saying what will go there each time it runs. A hook saved with the AI on this computer asks at its next run if you later choose a cloud AI, and again if you change to another provider. Say no and the hook doesn't run. In Settings, Test on a scheduled hook or one before a meeting uses your own notes, so it asks before sending those too; the others test on a made-up sample. In `config.toml` the agreement is `cloud_ok = "OpenRouter"`, the provider's name.
 
+A ready-made instruction, left as it is, writes in the language of the meeting or note. One in your own words is answered in the language you wrote it in; to get another, ask for it ("in German").
+
 The AI on this computer reads about ten minutes of talk at a time. A longer meeting is read a part at a time, with notes taken from each part for what you asked, and your instruction is then run on the notes. That works, and takes a request per part: about a quarter of a minute for an hour-long meeting on a recent Mac, longer on a computer without a graphics chip the model can use. The meeting summary is written the same way.
 
 What to expect from the AI on this computer (a small model):

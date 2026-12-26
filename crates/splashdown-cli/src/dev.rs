@@ -438,6 +438,7 @@ pub(crate) fn run(command: DevCommand) -> Result<()> {
                 title: None,
                 user_name: setup.settings.general.user_name.clone(),
                 today: splashdown_core::prompt::today(chrono::Local::now().date_naive()),
+                ready_made: splashdown_config::is_ready_made(&instruction),
             };
             let started = std::time::Instant::now();
             if notes {

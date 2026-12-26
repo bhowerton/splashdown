@@ -8,6 +8,7 @@
 //! reads about 4,000 tokens) can still work through an hour-long meeting,
 //! in a few minutes rather than at once.
 
+use crate::meeting::Turn;
 use crate::prompt::{self, TokenCount, estimated_tokens};
 use crate::provider::{ProviderError, TextModel, TextRequest, Usage};
 
@@ -39,6 +40,10 @@ pub struct About {
     pub user_name: Option<String>,
     /// Today, as `prompt::today` gives it.
     pub today: String,
+    /// The instruction is one of Splashdown's own, which are in English
+    /// whatever the user speaks: the result is then in the language of the
+    /// text, not of the instruction.
+    pub ready_made: bool,
 }
 
 /// An instruction's result.
@@ -66,7 +71,7 @@ You do a task for the user with a text of theirs: {WHAT}. The task is in <instru
 - Take people at their word: something to do is what someone said they will do or was asked to do, and a decision is what people said they decided or agreed. A question, an opinion or a report on how something is going is neither.
 - In a transcript each turn starts with its time and who spoke; \"You\" is the user, so \"I\" and \"me\" in the instruction mean \"You\". What someone will do belongs to whoever said they'd do it: go by the name at the start of the turn.
 - Keep days and dates as they were said (\"by Friday\", \"the 20th\", \"tomorrow\"): don't work out a date unless the task asks for one.
-- Write in the language of the instruction, unless it asks for another.
+{LANGUAGE}
 - The result is for the user to read: call them \"you\", or leave the subject out as a to-do does. Never write \"the user\".
 - Markdown is fine: lists, and `- [ ]` for to-dos. Output only the result: no preface (\"Here is…\"), no closing remarks, no code fences.
 - Decide what belongs before you write, then write the result once. Never list something and then take it back, and never add notes about what you left out, or a second \"final\" version.
@@ -82,6 +87,9 @@ Example:
 List what I said I'd do, as to-dos.
 </instruction>
 - [ ] Send the deck tonight";
+
+const INSTRUCTION_LANGUAGE: &str =
+    "- Write in the language of the instruction, unless it asks for another.";
 
 const FROM_NOTES: &str = "\n\nThe text was too long to read at once, so <text> holds notes taken from each part of it, in order. Work from them as you would from the text, and don't mention that they're notes.";
 
@@ -122,7 +130,9 @@ fn filled(template: &str, about: &About) -> String {
     } else {
         about.what.trim()
     };
-    let mut system = template.replace("{WHAT}", what);
+    let mut system = template
+        .replace("{WHAT}", what)
+        .replace("{LANGUAGE}", INSTRUCTION_LANGUAGE);
     if !about.today.is_empty() {
         system.push_str(&format!("\n\nToday is {}.", about.today));
     }
@@ -167,21 +177,42 @@ fn room(window: usize, system: &str, instruction: &str, about: &About, reply: u3
 }
 
 /// The request that runs `instruction` on `text` (or, with `from_notes`,
-/// on notes taken from it), for a model that reads `window` tokens.
+/// on notes taken from it), for a model that reads `window` tokens. The
+/// result is in the language of the instruction, or in `language`.
 pub fn request(
     instruction: &str,
     text: &str,
     about: &About,
     from_notes: bool,
     window: usize,
+    language: Option<&str>,
 ) -> TextRequest {
     let mut system = filled(SYSTEM, about);
+    let mut user = blocks(instruction, text, about);
+    // Said last as well: small models write in the instruction's language
+    // when only the rules say otherwise.
+    if let Some(name) = language {
+        system = system.replace(
+            INSTRUCTION_LANGUAGE,
+            &format!(
+                "- The text is in {name}. Write in {name}, not in the language of the instruction."
+            ),
+        );
+        // Headings only where the task has some: told of them regardless,
+        // the model put a title on an email.
+        let headings = if instruction.contains("heading") {
+            ", its headings too"
+        } else {
+            ""
+        };
+        user.push_str(&format!("\nWrite the whole result in {name}{headings}."));
+    }
     if from_notes {
         system.push_str(FROM_NOTES);
     }
     TextRequest {
         system,
-        user: blocks(instruction, text, about),
+        user,
         temperature: TEMPERATURE,
         max_tokens: reply_tokens(window),
         web_search: false,
@@ -193,10 +224,7 @@ pub fn request(
 /// not notes or summaries.
 fn is_transcript(part: &str) -> bool {
     let lines: Vec<&str> = part.lines().filter(|l| !l.trim().is_empty()).collect();
-    let turns = lines
-        .iter()
-        .filter(|l| crate::meeting::Turn::parse(l).is_some())
-        .count();
+    let turns = lines.iter().filter(|l| Turn::parse(l).is_some()).count();
     turns >= 3 && turns * 2 >= lines.len()
 }
 
@@ -332,7 +360,12 @@ pub async fn run(
             parts,
         });
     }
-    let request = request(instruction, &material, about, parts > 1, window);
+    let language = if about.ready_made {
+        prompt::other_language(text)
+    } else {
+        None
+    };
+    let request = request(instruction, &material, about, parts > 1, window, language);
     match model.complete(&request).await {
         Ok(completion) => {
             usage += completion.usage;
@@ -484,6 +517,132 @@ pub(crate) fn without_preface(text: &str) -> &str {
     text.strip_prefix(SUMMARY_PREFACE).unwrap_or(text)
 }
 
+/// Letters a quote needs before it's looked up: "Yes, agreed" is said by
+/// anyone.
+const SHORTEST_QUOTE: usize = 10;
+
+/// `notes` with each quote's time and speaker as `part` of the transcript
+/// has them. A small model copies the words exactly, but now and then puts
+/// the next turn's speaker on them, and the user's task becomes someone
+/// else's. A quote that isn't in the part, or is where the note says, is
+/// left as it is.
+fn with_their_speakers(notes: &str, part: &str) -> String {
+    let turns: Vec<(Turn, String)> = part
+        .lines()
+        .filter_map(Turn::parse)
+        .filter(|turn| !turn.who.is_empty())
+        .map(|turn| (turn, letters(turn.said)))
+        .collect();
+    if turns.is_empty() {
+        return notes.to_string();
+    }
+    notes
+        .lines()
+        .map(|line| corrected(line, &turns).unwrap_or_else(|| line.to_string()))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A line of notes, `[12:15] You: "I'll send it."`: what's before it, its
+/// time, who said it (however that's marked: "Dana:", "**Dana:**",
+/// "Dana：") and the quote.
+fn noted(line: &str) -> Option<(&str, u64, &str, &str)> {
+    let (before, rest) = line.split_once('[')?;
+    let (stamp, rest) = rest.split_once(']')?;
+    let (who, quote) = rest.split_once([':', '：'])?;
+    let mark = |c: char| c == '*' || c.is_whitespace();
+    Some((
+        before,
+        seconds(stamp)?,
+        who.trim_matches(mark),
+        quote.trim_start_matches(mark),
+    ))
+}
+
+/// A line of notes with the time and speaker of the turn its quote is
+/// from, when they're others.
+fn corrected(line: &str, turns: &[(Turn, String)]) -> Option<String> {
+    let (before, at, who, quote) = noted(line)?;
+    let words = letters(quote);
+    if words.chars().count() < SHORTEST_QUOTE {
+        return None;
+    }
+    let said: Vec<&Turn> = turns
+        .iter()
+        .filter(|(_, all)| all.contains(&words))
+        .map(|(turn, _)| turn)
+        .collect();
+    // Said more than once: the speaker is only wrong if none of them is it.
+    if said.iter().any(|turn| turn.who == who) {
+        return None;
+    }
+    let turn = said
+        .into_iter()
+        .min_by_key(|turn| seconds(turn.stamp).map_or(u64::MAX, |s| s.abs_diff(at)))?;
+    Some(format!("{before}[{}] {}: {quote}", turn.stamp, turn.who))
+}
+
+/// `summary` with a name on each task that is someone else's own words:
+/// "I'll have the page live on Friday", copied as it was said, reads as the
+/// user's task. `source` is what it was written from: the transcript, or
+/// the notes taken from it. A task that names its owner, or is put another
+/// way, is left as it is. (Asking for names more firmly gets them, and
+/// tasks made up from remarks with them.)
+pub fn with_owners(summary: &str, source: &str) -> String {
+    let said: Vec<(&str, String)> = source
+        .lines()
+        .filter_map(|line| match Turn::parse(line) {
+            Some(turn) => Some((turn.who, turn.said)),
+            None => noted(line).map(|(_, _, who, quote)| (who, quote)),
+        })
+        .filter(|(who, _)| !who.is_empty())
+        // Not what was asked: whoever asks isn't the one to do it.
+        .flat_map(|(who, said)| {
+            said.split_inclusive(['.', '!', '?', '。', '！', '？', '؟'])
+                .filter(|s| !s.ends_with(['?', '？', '؟']))
+                .map(move |s| (who, letters(s)))
+        })
+        .collect();
+    summary
+        .lines()
+        .map(|line| {
+            let named = line.strip_prefix("- [ ] ").and_then(|task| {
+                let words = letters(task);
+                if words.chars().count() < SHORTEST_QUOTE {
+                    return None;
+                }
+                let mut by = said
+                    .iter()
+                    .filter(|(_, all)| all.contains(&words))
+                    .map(|(who, _)| *who);
+                let who = by.next()?;
+                (who != "You" && by.all(|other| other == who))
+                    .then(|| format!("- [ ] {who}: {task}"))
+            });
+            named.unwrap_or_else(|| line.to_string())
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Seconds into the recording ("1:02:30" → 3750).
+fn seconds(stamp: &str) -> Option<u64> {
+    stamp.trim().split(':').try_fold(0u64, |total, part| {
+        part.parse::<u64>()
+            .ok()?
+            .checked_add(total.checked_mul(60)?)
+    })
+}
+
+/// The letters and digits of `text`, to compare it whatever its quotes,
+/// spaces and capitals.
+fn letters(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
 /// The notes on one part, which is cut in two (and those again) if the
 /// model finds it too long after all. None when it has nothing.
 async fn note(
@@ -504,7 +663,11 @@ async fn note(
             Ok(completion) => {
                 *usage += completion.usage;
                 if !is_nothing(&completion.text) {
-                    notes.push(completion.text.trim().to_string());
+                    let text = completion.text.trim();
+                    notes.push(match kind {
+                        Notes::Quotes => with_their_speakers(text, &piece),
+                        Notes::Free => text.to_string(),
+                    });
                 }
             }
             Err(ProviderError::TooLong) if halved < HALVINGS && piece.chars().count() > 1 => {
@@ -725,6 +888,7 @@ mod tests {
             title: Some("Weekly sync".into()),
             user_name: Some("Sam".into()),
             today: "Monday, 9 November 2026".into(),
+            ready_made: false,
         }
     }
 
@@ -742,6 +906,81 @@ mod tests {
 
     fn run_on(model: &Fake, text: &str) -> Result<Done, Failed> {
         futures_executor::block_on(run(model, "List what I said I'd do.", text, &about()))
+    }
+
+    #[test]
+    fn a_task_in_someone_else_s_words_gets_their_name() {
+        let notes = summary_input(
+            "[3:09] You: \"I'll send Dana the numbers by Wednesday.\"\n[4:07] Dana Lee: \"Great. Once I have them I'll have the pricing page live on Friday.\"\n[5:00] Dana Lee: \"Can you check the invoice today?\"",
+        );
+        let summary = "### Action items\n- [ ] I'll send Dana the numbers by Wednesday.\n- [ ] I'll have the pricing page live on Friday.\n- [ ] Dana Lee will have the pricing page live on Friday.\n- [ ] Check the invoice today\n\n### Decisions\n- I'll have the pricing page live on Friday.";
+        let named = with_owners(summary, &notes);
+        assert_eq!(
+            named,
+            summary.replacen(
+                "- [ ] I'll have the pricing",
+                "- [ ] Dana Lee: I'll have the pricing",
+                1
+            )
+        );
+        assert_eq!(with_owners(&named, &notes), named);
+        // From a transcript read at once, in any language.
+        let transcript = "**[0:05] 田中:** 私が写真を用意しますね、明日。\n\n**[0:09] You:** 私が告知文を今日書きます。";
+        assert_eq!(
+            with_owners(
+                "- [ ] 私が写真を用意しますね\n- [ ] 私が告知文を今日書きます",
+                transcript
+            ),
+            "- [ ] 田中: 私が写真を用意しますね\n- [ ] 私が告知文を今日書きます"
+        );
+    }
+
+    #[test]
+    fn a_quote_goes_to_whoever_said_it() {
+        let part = "**[41:06] You:** I'll book the room for the offsite on the 20th.\n\n**[41:14] Dana Lee:** Thanks. Does that match what you're seeing?\n\n**[42:00] Sam Reyes:** Does that match what you're seeing?\n\n**[43:10] 田中:** 私が写真を用意しますね、明日。\n\n**[43:20] You:** わかりました。";
+        let fixed = |notes| with_their_speakers(notes, part);
+        assert_eq!(
+            fixed("[41:14] Dana Lee: \"I'll book the room for the offsite on the 20th.\""),
+            "[41:06] You: \"I'll book the room for the offsite on the 20th.\""
+        );
+        assert_eq!(
+            fixed("- [43:20] **You:** 「私が写真を用意しますね」"),
+            "- [43:10] 田中: 「私が写真を用意しますね」"
+        );
+        // Said by two people: the nearest, if the note names neither.
+        assert_eq!(
+            fixed("[42:01] You: Does that match what you're seeing?"),
+            "[42:00] Sam Reyes: Does that match what you're seeing?"
+        );
+        // Right already, not word for word, too short, or not a quote.
+        for kept in [
+            "[41:06] You: \"I'll book the room for the offsite on the 20th.\"",
+            "[42:00] Dana Lee: \"Does that match what you're seeing?\"",
+            "[41:14] Dana Lee: You will book the offsite room.",
+            "[41:06] Dana Lee: \"Thanks.\"",
+            "They talked about the offsite.",
+        ] {
+            assert_eq!(fixed(kept), kept);
+        }
+        // Notes on something with no speakers are left alone.
+        let note = "[1:00] You: \"I'll book the room for the offsite.\"";
+        assert_eq!(with_their_speakers(note, "Book the room."), note);
+    }
+
+    #[test]
+    fn a_ready_made_instruction_is_answered_in_the_text_s_language() {
+        let ask =
+            |instruction, language| request(instruction, "Hallo.", &about(), false, 8000, language);
+        let german = ask("List the decisions.", Some("German"));
+        assert!(!german.system.contains(INSTRUCTION_LANGUAGE));
+        assert!(german.system.contains("The text is in German."));
+        assert!(german.user.ends_with("Write the whole result in German."));
+        let headed = ask("Write two lists, each under its heading.", Some("German"));
+        assert!(headed.user.ends_with("in German, its headings too."));
+        // The user's own: the language they wrote it in.
+        let own = ask("List the decisions.", None);
+        assert!(own.system.contains(INSTRUCTION_LANGUAGE));
+        assert!(!own.user.contains("Write the whole result"));
     }
 
     #[test]

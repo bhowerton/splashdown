@@ -246,7 +246,7 @@ pub async fn run(cmd: EvalCommand) -> Result<()> {
             let dir = cases.with_extension("");
             let picked = filtered(&file.case, filter.as_deref(), |c| &c.id);
             for run in model_runs(&models, &providers) {
-                instruct(&file, &picked, &dir, verbose, &run).await?;
+                instruct(&picked, &dir, verbose, &run).await?;
             }
             Ok(())
         }

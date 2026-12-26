@@ -390,7 +390,7 @@ fn language_section(transcript: &str, ctx: &PromptContext) -> String {
 
 /// The language of the text a saved instruction is run on, by its English
 /// name, when that's clear and isn't English.
-fn other_language(selection: &str) -> Option<&'static str> {
+pub(crate) fn other_language(selection: &str) -> Option<&'static str> {
     crate::language::written_in(crate::instruct::without_preface(selection))
         .filter(|language| *language != "en")
         .and_then(crate::language::english_name)

@@ -21,10 +21,10 @@ pub use settings::{
     ActionSettings, AiChoice, AiProvider, AiSettings, Before, Budget, CaptureTo, Covers,
     DEFAULT_SOUND_VOLUME, Day, Destination, GeneralSettings, Hook, HookEvent, HookTarget,
     HotkeySettings, LOCAL_FAST_MS, LOCAL_SLOW_MS, LoadError, MOST_TRANSLATE_TARGETS,
-    MeetingSummary, MyAction, MyActionKind, NotesSettings, OtherAudio, PutIn, Replacement,
-    ResolveError, Schedule, SearchEngine, Settings, Situation, SpeechChoice, SpeechProvider,
-    SpeechSettings, SyncSettings, TEXT_SLOT, WatchedFolder, defaults, is_local_url,
-    replacement_problem,
+    MeetingSummary, MyAction, MyActionKind, NotesSettings, OtherAudio, PutIn,
+    READY_MADE_INSTRUCTIONS, Replacement, ResolveError, Schedule, SearchEngine, Settings,
+    Situation, SpeechChoice, SpeechProvider, SpeechSettings, SyncSettings, TEXT_SLOT,
+    WatchedFolder, defaults, is_local_url, is_ready_made, replacement_problem,
 };
 pub use transforms::{
     NOTHING_TO_DO, Place, Transform, builtin_transforms, is_nothing_to_do, tidy_answer,

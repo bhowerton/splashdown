@@ -46,6 +46,9 @@ impl TransformJob {
         crate::spend::record_outcome(&outcome);
         let mut outcome = outcome;
         outcome.text = splashdown_config::tidy_answer(&self.transform_id, &outcome.text);
+        if self.transform_id == "meeting-summary" {
+            outcome.text = splashdown_core::instruct::with_owners(&outcome.text, &self.original);
+        }
         let unchanged = match &outcome.fallback {
             Some(Fallback::Guard(splashdown_core::guard::GuardReason::Empty)) => {
                 Some("nothing came back, so nothing changed".to_string())

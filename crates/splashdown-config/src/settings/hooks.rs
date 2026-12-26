@@ -5,6 +5,61 @@
 
 use super::*;
 
+/// What the ready-made hooks ask the AI, by a short name, as `HOOK_STARTERS`
+/// in app/ui/settings/actions.js has them (a test in splashdown-cli keeps
+/// the two the same). They're scored by `splashdown-cli eval instruct`.
+pub const READY_MADE_INSTRUCTIONS: &[(&str, &str)] = &[
+    (
+        "follow-up-email",
+        "Draft a short follow-up email from me to the other people in this meeting. Start with one line of thanks, then what was decided, then each action item with who will do it and by when (only where the meeting said so). Plain and friendly, ready to send. No subject line.",
+    ),
+    (
+        "my-commitments",
+        "List everything I (\"You\" in the transcript) said I would do, one per line as a to-do (\"- [ ] \"), with who it's for, and by when if I said so. Only what I took on myself, not what others said they'd do.",
+    ),
+    (
+        "commitments-as-reminders",
+        "List everything I (\"You\" in the transcript) said I would do, one per line as a to-do (\"- [ ] \"), with who it's for, and by when if I said so. Each line is read on its own later, so name the thing and the person rather than \"it\" or \"them\". Only what I took on myself, not what others said they'd do. Write only the list.",
+    ),
+    (
+        "decisions",
+        "List what was decided in this meeting, one line each, with who decided or agreed where the transcript says. Only decisions: no discussion and no action items.",
+    ),
+    (
+        "key-points",
+        "Write the five to ten most important points of this recording as a list, in the order they come up, each with the time it starts.",
+    ),
+    (
+        "study-cards",
+        "Write question-and-answer cards for studying this: one for each fact or idea worth remembering, as a \"Q:\" line and an \"A:\" line, using only what the recording says.",
+    ),
+    (
+        "phone-to-dos",
+        "If this note has things I need to do, list each as a to-do (\"- [ ] \"), keeping names, dates and times as I said them. If it has none, there is nothing to do.",
+    ),
+    (
+        "weekly-review",
+        "Write a review of my week from these notes, under three headings. \"Decided\": what the notes say was decided. \"For me to do\": only what the notes say I (\"You\") will do or said I would do, each as a to-do (\"- [ ] \") with who it's for and by when; things I dictated to myself count. \"Waiting on others\": what someone else said they would do, with their name. Take each note in turn and leave nothing of these out. End each line with the title of the note it comes from, in brackets. Keep days as the notes say them (\"by Wednesday\") and add no dates of your own. Leave out what is already done.",
+    ),
+    (
+        "daily-wrap-up",
+        "From these notes of my day, write two lists, each under its heading. \"For me to do\": only what the notes say I (\"You\") will do or said I would do, each as a to-do (\"- [ ] \") with who it's for and by when; things I dictated to myself count. \"Decided\": what the notes say was decided, one line each. Take each note in turn. End each line with the title of the note it comes from, in brackets. Keep days as the notes say them (\"by Wednesday\") and add no dates of your own. Leave out what is already done.",
+    ),
+    (
+        "brief",
+        "Write a brief for the meeting that is about to start, from the notes of the earlier meetings, under three headings. \"Decided\": what the notes say was decided, one line each. \"For me to do\": only what the notes say I (\"You\") will do or said I would do, each as a to-do (\"- [ ] \") with who it is for and by when. \"Waiting on others\": what someone else said they would do, each line starting with their name. Go through the earlier meetings one at a time, and through each one's decisions and action items one at a time, and put every one under a heading, even one about something else. End each line with the title and day of the meeting it comes from, in brackets, as in \"(Weekly sync, 3 November)\". Keep days as the notes say them (\"by Wednesday\") and add no dates of your own. Leave out what a later meeting says is done or changed.",
+    ),
+];
+
+/// Whether `instruction` is a ready-made hook's, unchanged. Those are in
+/// English because Splashdown is, which says nothing about the language
+/// the user wants an answer in; one in their own words does.
+pub fn is_ready_made(instruction: &str) -> bool {
+    READY_MADE_INSTRUCTIONS
+        .iter()
+        .any(|(_, own)| *own == instruction.trim())
+}
+
 /// When a hook runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]

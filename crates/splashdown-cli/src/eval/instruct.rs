@@ -13,8 +13,6 @@ use super::*;
 
 #[derive(Deserialize)]
 pub(super) struct InstructFile {
-    /// The ready-made hooks' instructions, by a short name.
-    pub(super) instructions: BTreeMap<String, String>,
     pub(super) case: Vec<InstructCase>,
 }
 
@@ -26,7 +24,7 @@ pub(super) struct InstructCase {
     /// The text: a file beside the cases, in `instruct/`, or itself.
     pub(super) file: Option<String>,
     pub(super) text: Option<String>,
-    /// Which of the file's `instructions` to run, or one in own words, or
+    /// Which ready-made hook's instruction to run, or one in own words, or
     /// a built-in transform's (`meeting-summary`).
     pub(super) ask: Option<String>,
     pub(super) instruction: Option<String>,
@@ -297,6 +295,7 @@ async fn summary_notes(
         title: None,
         user_name: None,
         today: "Friday, 13 November 2026".into(),
+        ready_made: true,
     };
     instruct::condense(
         model,
@@ -337,7 +336,7 @@ async fn summarize(
             mode: Mode::Transform,
             content: String::new(),
             instruction: Some(instruction.to_string()),
-            selection: Some(input),
+            selection: Some(input.clone()),
             // As the app runs a transform by name.
             context: PromptContext {
                 saved_instruction: true,
@@ -369,19 +368,22 @@ async fn summarize(
                 usage,
             });
         }
-        None => splashdown_config::tidy_answer(transform, &outcome.text),
+        None => instruct::with_owners(
+            &splashdown_config::tidy_answer(transform, &outcome.text),
+            &input,
+        ),
     };
     Ok(Done { text, usage, parts })
 }
 
-/// The instruction a case runs: one of the file's, its own, or a built-in
+/// The instruction a case runs: a ready-made hook's, its own, or a built-in
 /// transform's.
-pub(super) fn instruction(file: &InstructFile, case: &InstructCase) -> Result<String> {
+pub(super) fn instruction(case: &InstructCase) -> Result<String> {
     match (&case.ask, &case.instruction, &case.transform) {
-        (Some(ask), None, None) => file
-            .instructions
-            .get(ask)
-            .cloned()
+        (Some(ask), None, None) => splashdown_config::READY_MADE_INSTRUCTIONS
+            .iter()
+            .find(|(name, _)| name == ask)
+            .map(|(_, own)| (*own).to_string())
             .with_context(|| format!("{}: no instruction called {ask:?}", case.id)),
         (None, Some(own), None) => Ok(own.clone()),
         (None, None, Some(id)) => splashdown_config::builtin_transforms()
@@ -409,7 +411,6 @@ fn text(case: &InstructCase, dir: &Path) -> Result<String> {
 }
 
 pub(super) async fn instruct(
-    file: &InstructFile,
     cases: &[&InstructCase],
     dir: &Path,
     verbose: bool,
@@ -421,6 +422,7 @@ pub(super) async fn instruct(
         .answer_model()
         .context("this eval needs an AI provider (--ai …)")?;
     let about = |case: &InstructCase, text: &str| About {
+        ready_made: case.ask.is_some(),
         what: case
             .what
             .clone()
@@ -443,6 +445,7 @@ pub(super) async fn instruct(
             title: None,
             user_name: None,
             today: "Friday, 13 November 2026".into(),
+            ready_made: false,
         },
     )
     .await;
@@ -453,7 +456,7 @@ pub(super) async fn instruct(
     let mut cost = splashdown_core::Usage::default();
     for case in cases {
         let source = text(case, dir)?;
-        let instruction = instruction(file, case)?;
+        let instruction = instruction(case)?;
         // As a long meeting's summary takes its notes
         // (app/src-tauri/src/meeting/summary.rs): short enough to leave the
         // summary's prompt its room, and none at all for a model that reads
@@ -630,26 +633,46 @@ max_lines = 4"#,
         assert_eq!(check(&dated, "by Wednesday", "- by Nov 12").faults.len(), 1);
     }
 
-    /// The ready-made hooks' wording here is the wording in Settings: a
-    /// change to one that isn't made to the other would score words nobody
-    /// gets.
+    /// The ready-made hooks' wording is what Settings fills in: a change to
+    /// one that isn't made to the other would score words nobody gets, and
+    /// the app wouldn't know its own.
     #[test]
     fn the_instructions_are_the_ready_made_hooks_own() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let file: InstructFile = read_cases(&root.join("eval/instruct.toml")).unwrap();
         let settings = std::fs::read_to_string(root.join("app/ui/settings/actions.js")).unwrap();
-        for (name, instruction) in &file.instructions {
+        for (name, instruction) in splashdown_config::READY_MADE_INSTRUCTIONS {
             // As a string is written in the script.
             let written = serde_json::to_string(instruction).unwrap();
             assert!(
                 settings.contains(&written),
-                "{name} isn't in app/ui/settings/actions.js as eval/instruct.toml has it"
+                "{name} isn't in app/ui/settings/actions.js as splashdown-config has it"
             );
         }
+        // And the other way: every one in the script is known.
+        let start = settings.find("const HOOK_FOLLOW_UP").unwrap();
+        let starters = &settings[start..start + settings[start..].find("\n];").unwrap()];
+        let written = starters
+            .lines()
+            .filter_map(|l| {
+                let l = l.trim();
+                let l = l.strip_prefix("instruction:").map_or(l, str::trim);
+                l.starts_with('"').then(|| l.trim_end_matches([',', ';']))
+            })
+            .filter_map(|l| serde_json::from_str::<String>(l).ok());
+        let mut seen = 0;
+        for instruction in written {
+            assert!(
+                splashdown_config::is_ready_made(&instruction),
+                "splashdown-config doesn't have: {instruction}"
+            );
+            seen += 1;
+        }
+        assert_eq!(seen, splashdown_config::READY_MADE_INSTRUCTIONS.len());
         // Every case can be run: its instruction and its text are there.
         let dir = root.join("eval/instruct");
         for case in &file.case {
-            assert!(!instruction(&file, case).unwrap().is_empty(), "{}", case.id);
+            assert!(!instruction(case).unwrap().is_empty(), "{}", case.id);
             assert!(!text(case, &dir).unwrap().trim().is_empty(), "{}", case.id);
             for wanted in case.want.iter().chain(&case.not) {
                 assert!(!wanted.has.is_empty(), "{}", case.id);

@@ -127,6 +127,7 @@ fn readable(
         title: None,
         user_name: setup.user_name,
         today: splashdown_core::prompt::today(chrono::Local::now().date_naive()),
+        ready_made: true,
     };
     // A meeting's summary is made of who took what on and what was
     // decided, so that's what is noted, as who said it; the summary's own

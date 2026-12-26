@@ -10,16 +10,16 @@
 # `meeting-long-german.md` are longer than the built-in model reads at
 # once, so they're read in parts.
 #
-# [instructions] holds the ready-made hooks' instructions, word for word
-# as `HOOK_STARTERS` in app/ui/settings/actions.js has them (a test keeps
-# the two the same): change one there, change it here, and run this.
+# The ready-made hooks' wording is READY_MADE_INSTRUCTIONS in
+# crates/splashdown-config/src/settings/hooks.rs, and the same in
+# app/ui/settings/actions.js: change both, and run this.
 #
 # Each [[case]]:
 #   id         its name
 #   kind       what the text is, as a hook's event: meeting, transcript,
 #              phone-note, schedule, before-meeting
 #   file       the text, in eval/instruct/; or `text`, the text itself
-#   ask        which of [instructions] to run; or `instruction`, in your
+#   ask        which ready-made instruction to run; or `instruction`, in your
 #              own words; or `transform`, a built-in transform's wording
 #              (meeting-summary)
 #   what       what the text is, in words, when `kind` doesn't say it
@@ -50,18 +50,6 @@
 # A case passes when nothing is wrong with it. The summary also says how
 # many wanted lines were found over all cases, which moves before the
 # pass count does.
-
-[instructions]
-follow-up-email = "Draft a short follow-up email from me to the other people in this meeting. Start with one line of thanks, then what was decided, then each action item with who will do it and by when (only where the meeting said so). Plain and friendly, ready to send. No subject line."
-my-commitments = "List everything I (\"You\" in the transcript) said I would do, one per line as a to-do (\"- [ ] \"), with who it's for, and by when if I said so. Only what I took on myself, not what others said they'd do."
-commitments-as-reminders = "List everything I (\"You\" in the transcript) said I would do, one per line as a to-do (\"- [ ] \"), with who it's for, and by when if I said so. Each line is read on its own later, so name the thing and the person rather than \"it\" or \"them\". Only what I took on myself, not what others said they'd do. Write only the list."
-decisions = "List what was decided in this meeting, one line each, with who decided or agreed where the transcript says. Only decisions: no discussion and no action items."
-key-points = "Write the five to ten most important points of this recording as a list, in the order they come up, each with the time it starts."
-study-cards = "Write question-and-answer cards for studying this: one for each fact or idea worth remembering, as a \"Q:\" line and an \"A:\" line, using only what the recording says."
-phone-to-dos = "If this note has things I need to do, list each as a to-do (\"- [ ] \"), keeping names, dates and times as I said them. If it has none, there is nothing to do."
-weekly-review = "Write a review of my week from these notes, under three headings. \"Decided\": what the notes say was decided. \"For me to do\": only what the notes say I (\"You\") will do or said I would do, each as a to-do (\"- [ ] \") with who it's for and by when; things I dictated to myself count. \"Waiting on others\": what someone else said they would do, with their name. Take each note in turn and leave nothing of these out. End each line with the title of the note it comes from, in brackets. Keep days as the notes say them (\"by Wednesday\") and add no dates of your own. Leave out what is already done."
-daily-wrap-up = "From these notes of my day, write two lists, each under its heading. \"For me to do\": only what the notes say I (\"You\") will do or said I would do, each as a to-do (\"- [ ] \") with who it's for and by when; things I dictated to myself count. \"Decided\": what the notes say was decided, one line each. Take each note in turn. End each line with the title of the note it comes from, in brackets. Keep days as the notes say them (\"by Wednesday\") and add no dates of your own. Leave out what is already done."
-brief = "Write a brief for the meeting that is about to start, from the notes of the earlier meetings, under three headings. \"Decided\": what the notes say was decided, one line each. \"For me to do\": only what the notes say I (\"You\") will do or said I would do, each as a to-do (\"- [ ] \") with who it is for and by when. \"Waiting on others\": what someone else said they would do, each line starting with their name. Go through the earlier meetings one at a time, and through each one's decisions and action items one at a time, and put every one under a heading, even one about something else. End each line with the title and day of the meeting it comes from, in brackets, as in \"(Weekly sync, 3 November)\". Keep days as the notes say them (\"by Wednesday\") and add no dates of your own. Leave out what a later meeting says is done or changed."
 
 # ---------------------------------------------------------------- a meeting
 
@@ -394,3 +382,129 @@ not = [
   { has = ["EU prices"], under = "For me to do" },
 ]
 never = ["the user"]
+
+# ---------------------------------------------------------------- other languages
+
+# The ready-made instructions are in English; what they write is in the
+# language of the text, headings too.
+[[case]]
+id = "follow-up-german"
+kind = "meeting"
+ask = "follow-up-email"
+text = """
+# Neue Webseite
+
+## Transcript
+
+**[0:00] Lena Vogt:** Können wir den Start der neuen Seite auf Donnerstag verschieben? Die Texte sind noch nicht fertig.
+
+**[0:07] You:** Ja, einverstanden, dann starten wir am Donnerstag. Ich sage dem Marketing heute Bescheid.
+
+**[0:14] Lena Vogt:** Gut. Ich aktualisiere die Dokumentation bis Mittwoch.
+"""
+want = [{ has = ["Donnerstag"] }, { has = ["Marketing", "heute"] }, { has = ["Lena", "Mittwoch"] }]
+# "E-Mail": no title over an email that's ready to send.
+never = ["Thanks", "Thursday", "Wednesday", "Decisions", "Action items", "E-Mail", "#"]
+
+[[case]]
+id = "commitments-french"
+kind = "meeting"
+ask = "my-commitments"
+text = """
+# Affiches
+
+## Transcript
+
+**[0:00] Paul Mercier:** On garde le même imprimeur pour les affiches ?
+
+**[0:05] You:** Oui, on garde le même. J'envoie les fichiers à Paul demain.
+
+**[0:11] Paul Mercier:** Parfait. Moi, je réserve la salle pour jeudi.
+
+**[0:19] You:** Et j'appelle la comptabilité vendredi pour l'acompte.
+"""
+want = [{ has = ["- [ ]", "fichiers", "demain"] }, { has = ["- [ ]", "comptabilité", "vendredi"] }]
+not = [{ has = ["salle"] }]
+never = ["tomorrow", "Friday", "send"]
+
+[[case]]
+id = "decisions-spanish"
+kind = "meeting"
+ask = "decisions"
+text = """
+# Facturas
+
+## Transcript
+
+**[0:00] Marta Ruiz:** Los clientes piden la factura en PDF. ¿Lo incluimos en esta versión?
+
+**[0:06] You:** Sí, decidido: la incluimos en esta versión.
+
+**[0:12] Marta Ruiz:** De acuerdo. Entonces hablo con contabilidad mañana.
+"""
+want = [{ has = ["PDF", "versión"] }]
+never = ["decided", "agreed", "invoice", "#"]
+
+[[case]]
+id = "phone-to-dos-german"
+kind = "phone-note"
+ask = "phone-to-dos"
+text = "Ich muss morgen Vormittag den Zahnarzt anrufen, und bis Freitag brauche ich noch ein Geschenk für Anna."
+want = [{ has = ["- [ ]", "Zahnarzt", "morgen"] }, { has = ["- [ ]", "Geschenk", "Freitag"] }]
+never = ["dentist", "tomorrow", "gift"]
+
+[[case]]
+id = "phone-nothing-to-do-spanish"
+kind = "phone-note"
+ask = "phone-to-dos"
+text = "Hoy ha hecho un día precioso y el paseo por el río ha sido lo mejor de la semana."
+nothing = true
+
+[[case]]
+id = "day-wrap-up-french"
+kind = "schedule"
+days = "Friday, 13 November 2026"
+ask = "daily-wrap-up"
+text = """
+# Réunion avec l'imprimeur
+[Meeting, Friday, 13 November 2026]
+
+## Summary
+
+Nous avons décidé de garder le même imprimeur. Paul réserve la salle pour jeudi. You enverra les fichiers à Paul lundi.
+
+# Inbox
+[Note, Friday, 13 November 2026]
+
+Je dois rappeler la comptabilité mardi pour l'acompte.
+"""
+want = [{ has = ["imprimeur"] }, { has = ["- [ ]", "fichiers", "lundi"] }, { has = ["- [ ]", "comptabilité", "mardi"] }]
+never = ["For me to do", "Decided", "Monday", "Tuesday"]
+
+# Forty minutes, read in parts.
+[[case]]
+id = "commitments-long-german"
+kind = "meeting"
+file = "meeting-long-german.md"
+ask = "my-commitments"
+want = [{ has = ["Preise", "Mittwoch"] }, { has = ["Raum", "20. November"] }]
+not = [{ has = ["Kundendienst"] }, { has = ["Warteliste"] }]
+never = ["Wednesday", "prices", "book the"]
+max_lines = 6
+
+# In the user's own words, the instruction's language is the one they want.
+[[case]]
+id = "own-instruction-stays-english"
+kind = "meeting"
+instruction = "Tell me in two sentences what this meeting was about and what I have to do."
+text = """
+# Neue Webseite
+
+## Transcript
+
+**[0:00] Lena Vogt:** Können wir den Start der neuen Seite auf Donnerstag verschieben? Die Texte sind noch nicht fertig.
+
+**[0:07] You:** Ja, einverstanden, dann starten wir am Donnerstag. Ich sage dem Marketing heute Bescheid.
+"""
+want = [{ has = ["Thursday"] }]
+never = ["Donnerstag", "verschieben"]
