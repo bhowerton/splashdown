@@ -47,7 +47,7 @@ What it gets, as one text, each part under its title and a line saying what it i
 - **Your notes of the last meetings about it,** newest first, three at most: meeting notes with the same title (a repeating meeting, whatever the capitals and punctuation), or with mostly the same people (at least half of those invited to either are in both, so a 1:1 finds your last 1:1 with that person and not every large meeting they were at). A note's people are the ones on its "With …" line and the ones named in its transcript. A note that has a summary comes with its summary and your own notes, without its transcript; one that has none comes whole.
 - **Left out:** notes hidden from coding agents (`agents: false`), notes that aren't meetings, and this meeting's own note if you started recording early.
 
-Meeting notes are found by title most easily when they're named from the calendar: turn on **Name meetings from my calendar** in Settings → Meetings, which also writes the "With …" line.
+Meeting notes are found by title most easily when they're named from the calendar: turn on **Name meetings from my calendar** in Settings → Notes & meetings → Meetings, which also writes the "With …" line.
 
 Each event runs a hook once. All-day events and ones you declined (or that were called off) are skipped. If the computer was asleep, the hook still runs up to 5 minutes after the meeting starts, and not after that. An event moved to later the same day isn't briefed again. A hook you just added, changed or turned back on starts with the meetings still ahead. With no earlier notes about a meeting, nothing runs, and What ran says so.
 
@@ -118,7 +118,7 @@ Either way the result goes where the hook says, and you're told when it's done. 
 
 ### Which AI, and long meetings
 
-The text goes to the AI that follows your instructions (Settings → AI Models), and the editor says which one that is: the one on this computer, or a cloud provider. In local-only mode it's always the one on this computer.
+The text goes to the AI that follows your instructions (Settings → Models & spending), and the editor says which one that is: the one on this computer, or a cloud provider. In local-only mode it's always the one on this computer.
 
 A cloud AI is agreed to once for each hook. Saving a hook while a cloud AI follows your instructions asks first, saying what will go there each time it runs. A hook saved with the AI on this computer asks at its next run if you later choose a cloud AI, and again if you change to another provider. Say no and the hook doesn't run. In Settings, Test on a scheduled hook or one before a meeting uses your own notes, so it asks before sending those too; the others test on a made-up sample. In `config.toml` the agreement is `cloud_ok = "OpenRouter"`, the provider's name.
 

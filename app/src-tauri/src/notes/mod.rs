@@ -609,7 +609,7 @@ async fn prepare_ask(
     let setup = tauri::async_runtime::spawn_blocking(move || session.answer_model())
         .await
         .map_err(|e| e.to_string())??
-        .ok_or("Asking needs an AI model: choose one in Settings → AI Models.")?;
+        .ok_or("Asking needs an AI model: choose one in Settings → Models & spending.")?;
     // A shortcut only reads: with no notes folder yet, it finds none
     // rather than making one.
     let store = match asker {

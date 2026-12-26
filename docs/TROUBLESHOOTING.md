@@ -4,7 +4,7 @@ The common problems and their fixes. If yours isn't here, use **Send feedback** 
 
 ## Nothing happens when I hold the key
 
-- **Mac:** Splashdown needs **Accessibility** to notice the key. Open Settings → Permissions; if it's off, turn on Splashdown in System Settings → Privacy & Security → Accessibility. After an update, macOS sometimes needs the switch turned off and on again.
+- **Mac:** Splashdown needs **Accessibility** to notice the key. Open Settings → Privacy & system → Permissions; if it's off, turn on Splashdown in System Settings → Privacy & Security → Accessibility. After an update, macOS sometimes needs the switch turned off and on again.
 - Another app may use the same key. Pick a different dictation key in Settings → General; the picker warns about common clashes.
 - **Right Option types accented letters** in some layouts. Choose another key, such as Right Command, Fn or a mouse side button.
 
@@ -14,7 +14,7 @@ The pill names the microphone and says it **"hears nothing. Muted, or the wrong 
 
 - Unmute the microphone, or check its input level in your system's sound settings.
 - Choose the microphone in Settings → General. "Automatic" uses the system default, but avoids Bluetooth headsets so AirPods don't switch into call mode, and passes over the audio devices some call apps install, which are never a microphone.
-- **Mac:** check Settings → Permissions → Microphone. **Windows:** Settings → Privacy & security → Microphone, with "Let desktop apps access your microphone" on.
+- **Mac:** check Settings → Privacy & system → Permissions → Microphone. **Windows:** Settings → Privacy & security → Microphone, with "Let desktop apps access your microphone" on.
 
 If the microphone is unplugged mid-recording, Splashdown stops and types what it heard so far.
 
@@ -36,7 +36,7 @@ Splashdown heard sound but no words: too short, too quiet, or only noise. Hold t
 
 - Press **⌃⌥Z** (Ctrl+Alt+Z on Windows) right after it's typed to swap in exactly what you said.
 - Lower the cleanup level for that app's preset: **Light** fixes only punctuation and obvious slips, **None** types your words as spoken.
-- Smaller on-device models follow instructions less reliably than cloud models. For instructions and commands, turn on Settings → AI Models → "Send instructions to the cloud", if you use a cloud key.
+- Smaller on-device models follow instructions less reliably than cloud models. For instructions and commands, turn on Settings → Models & spending → "Send instructions to the cloud", if you use a cloud key.
 
 ## Spoken commands don't work
 
@@ -44,7 +44,7 @@ Commands start with a tap of **Right Shift** before you say anything. They need 
 
 ## A provider error
 
-The pill names the provider and the fix: a rejected key (check it in Settings → AI Models), no credit left, rate limits, or the provider being down. If an on-device model is installed, Splashdown retries the dictation on your computer and the result says **"done on this computer"**.
+The pill names the provider and the fix: a rejected key (check it in Settings → Models & spending), no credit left, rate limits, or the provider being down. If an on-device model is installed, Splashdown retries the dictation on your computer and the result says **"done on this computer"**.
 
 ## Windows says "Windows protected your PC"
 

@@ -229,7 +229,9 @@ fn change_as(app: &AppHandle, change: &str, may_replace: bool) -> Result<(), Str
             return Err("Wait for this version to finish first.".into());
         }
         if panel.model.is_none() {
-            return Err("Changes need an AI model: choose one in Settings → AI Models".into());
+            return Err(
+                "Changes need an AI model: choose one in Settings → Models & spending".into(),
+            );
         }
         let (Some(context), Some(draft)) = (
             panel.context.clone(),

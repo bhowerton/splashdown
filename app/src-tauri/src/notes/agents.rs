@@ -30,7 +30,7 @@ pub(crate) const HIDDEN: &str = "The user keeps this note from coding agents.";
 pub(crate) const HISTORY_OFF: &str = "Splashdown's dictation history is off for coding agents. To allow it, turn on “Let coding agents search dictation history” in Splashdown → Settings → Privacy.";
 
 /// …or allowed, while no history is kept.
-pub(crate) const HISTORY_NOT_KEPT: &str = "Splashdown isn't keeping a history of dictations, so there's nothing to search. To keep one, turn on “Keep a history of dictations” in Splashdown → Settings → History.";
+pub(crate) const HISTORY_NOT_KEPT: &str = "Splashdown isn't keeping a history of dictations, so there's nothing to search. To keep one, turn on “Keep a history of dictations” in Splashdown → Settings → Activity.";
 
 /// Most notes one search returns.
 pub(super) const SEARCH_LIMIT: usize = 50;
@@ -1363,7 +1363,7 @@ mod tests {
         assert_eq!(search(&s).unwrap_err(), HISTORY_OFF);
 
         assert!(HISTORY_OFF.contains("Settings → Privacy"));
-        assert!(HISTORY_NOT_KEPT.contains("Settings → History"));
+        assert!(HISTORY_NOT_KEPT.contains("Settings → Activity"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

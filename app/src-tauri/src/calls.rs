@@ -1,7 +1,7 @@
 //! Noticing calls: when a call app (Zoom, Teams, Meet in a browser…)
 //! starts using the microphone, a small panel offers to record the meeting;
 //! when the app it was recording stops using it, the panel offers to stop.
-//! Nothing is recorded until the user clicks. Settings → Meetings
+//! Nothing is recorded until the user clicks. Settings → Notes & meetings → Meetings
 //! turns the offer off.
 //!
 //! The same panel offers a meeting on the calendar that's about to start,

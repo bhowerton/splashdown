@@ -11,7 +11,7 @@
 //! each to-do line; a draft that is never sent, to the addresses typed in
 //! Settings or to no one), and nothing in the text chooses another. The
 //! text goes to the AI that
-//! follows instructions (Settings → AI Models): the one on this computer,
+//! follows instructions (Settings → Models & spending): the one on this computer,
 //! or a cloud one, as Settings says where the hook is added. A text too
 //! long for the model is read in parts (`splashdown_core::instruct`).
 
@@ -101,7 +101,7 @@ pub(super) fn write(
     let setup = state
         .session
         .answer_model()?
-        .ok_or("Asking the AI needs an AI model: choose one in Settings → AI Models.")?;
+        .ok_or("Asking the AI needs an AI model: choose one in Settings → Models & spending.")?;
     let about = About {
         what: what(happened),
         title: happened.note.as_ref().map(|n| n.title.clone()),

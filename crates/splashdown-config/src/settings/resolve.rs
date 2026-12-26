@@ -315,7 +315,7 @@ impl AiChoice {
 pub enum ResolveError {
     /// The provider, and the environment variable that can hold its key
     /// instead of the keychain.
-    #[error("{0} needs an API key: add one in Settings → AI Models")]
+    #[error("{0} needs an API key: add one in Settings → Models & spending")]
     MissingKey(&'static str, &'static str),
     #[error("the custom server needs a model name")]
     CustomNeedsModel,

@@ -1,4 +1,4 @@
-//! Settings → AI Models: the speech-to-text and AI providers and models,
+//! Settings → Models & spending: the speech-to-text and AI providers and models,
 //! and the default models.
 
 use super::*;

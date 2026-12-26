@@ -67,7 +67,7 @@ impl Controller {
         let Some(model) = engine.pipeline_for(&active.preset).answer_model() else {
             return self.notice(
                 Tone::Warning,
-                "Compose needs an AI model: choose one in Settings → AI Models",
+                "Compose needs an AI model: choose one in Settings → Models & spending",
             );
         };
         let notes = self
@@ -355,7 +355,7 @@ impl Controller {
         let Some(model) = engine.pipeline_for(&active.preset).answer_model() else {
             return self.notice(
                 Tone::Warning,
-                "Asking needs an AI model: choose one in Settings → AI Models",
+                "Asking needs an AI model: choose one in Settings → Models & spending",
             );
         };
         // Notes that match "summarize this" are beside the point.
