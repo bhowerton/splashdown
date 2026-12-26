@@ -371,7 +371,7 @@ pub(super) fn record(
                 kept_at = recorded_for;
             }
             let heard_ms = heard.load(Ordering::Relaxed);
-            status.heard = (heard_ms > 0).then(|| heard_ms as f64 / 1000.0);
+            status.heard = (heard_ms > 0).then_some(heard_ms as f64 / 1000.0);
             let heard_at = Duration::from_millis(heard_ms).max(kept_at);
             // Quiet as far as the transcriber has listened, not as far as
             // the recording has got: behind, it hasn't heard the talking

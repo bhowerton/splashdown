@@ -170,7 +170,7 @@ impl Insights {
             week_words,
             total_words,
             total_dictations: ledger.days.values().map(|d| u64::from(d.dictations)).sum(),
-            speaking_wpm: (speaking_minutes > 0.1).then(|| total_words as f64 / speaking_minutes),
+            speaking_wpm: (speaking_minutes > 0.1).then_some(total_words as f64 / speaking_minutes),
             minutes_saved: (total_words as f64 / TYPING_WPM - speaking_minutes).max(0.0),
             streak_days,
             chart,
