@@ -454,6 +454,8 @@ let movedAt = Date.now();
 
 listen("setup-progress", (event) => {
   const before = setup?.done;
+  // It came on while the guide was open (not: was on already).
+  if (setup?.working && !setup.cleanup_ready && event.payload.cleanup_ready) cleanupArrived = aiPlanned();
   setup = event.payload;
   if (setup.done !== before) movedAt = Date.now();
   samples.push({ t: Date.now(), done: setup.done });
@@ -527,6 +529,10 @@ $("ready-retry").onclick = retrySetup;
 
 // ---------------------------------------------------------------- one quiet sentence
 
+/** Tidying up came on while the guide was open: worth saying, as what
+ *  they dictate now comes out differently. */
+let cleanupArrived = false;
+
 /** Said once, where it fits (Say hello, Where it lives), when something
  *  was settled for them: only speech, for lack of space; tidying up off,
  *  as it's too slow here; the rest still on its way, or stopped. */
@@ -548,14 +554,16 @@ function renderNote() {
   };
   if (setup.slow_off) {
     say(
-      "Tidying up your words is slow on this computer, so they're typed just as you say them. You can turn it on in Settings → AI Models.",
+      "Tidying up your words is slow on this computer, so they're typed just as you say them. You can turn it on in Settings → Models & spending.",
       "Keep it on anyway",
       keepSlow,
     );
   } else if (setup.no_room_for_ai) {
-    say("There wasn't room for the part that tidies up your words, so they're typed just as you say them. Add it in Settings → AI Models once there's more space.");
+    say("There wasn't room for the part that tidies up your words, so they're typed just as you say them. Add it in Settings → Models & spending once there's more space.");
   } else if (setup.error && setup.speech_ready) {
     say(`The rest of the download stopped. ${setup.error}`, "Try again", retrySetup);
+  } else if (cleanupArrived && setup.cleanup_ready) {
+    say(`Splashdown now tidies up what you say. Hold ${keys().dict} and say “Um, let's meet Tuesday, no wait, Wednesday.” It comes out as “Let's meet Wednesday.”`);
   } else if (screen === "home" && setup.working && setup.speech_ready) {
     const rest = setup.total - (setup.speech_total ?? 0);
     const done = Math.max(0, setup.done - (setup.speech_total ?? 0));

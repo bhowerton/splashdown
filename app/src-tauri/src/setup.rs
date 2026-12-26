@@ -24,7 +24,7 @@
 
 use splashdown_core::sync::Locked;
 use std::sync::Mutex;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use splashdown_config::{AiProvider, Settings, SpeechProvider};
@@ -48,6 +48,11 @@ const WARM_UP: &str = "um so I was thinking we could move the team meeting to th
 const TIMED: &str = "hey can you send me the notes from yesterday's call when you get a \
                      chance, and uh let me know if the budget numbers changed at all since \
                      last week";
+
+/// Something to say that shows what tidying up does, and what comes out
+/// (`first-run` in eval/cleanup.toml; the guide says the same).
+const TRY_SAYING: &str = "Um, let's meet Tuesday, no wait, Wednesday.";
+const TRY_GETTING: &str = "Let's meet Wednesday.";
 
 /// How the words get tidied up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -421,7 +426,66 @@ async fn run(
         s.done = s.total;
         s.error = None;
     });
+    if cleanup != Cleanup::None {
+        announce(app);
+    }
     Ok(())
+}
+
+/// How long the panel that says tidying up is on (or off) stays.
+const ANNOUNCED_FOR: Duration = Duration::from_secs(5 * 60);
+
+/// Says that tidying up has come on, or was turned off for being slow, to
+/// someone who closed the guide while it was downloading: nothing else
+/// would tell them that what they dictate now comes out differently. With
+/// the guide open, the guide says it.
+fn announce(app: &AppHandle) {
+    let guide_open = app
+        .get_webview_window(crate::tray::ONBOARDING_WINDOW)
+        .is_some_and(|w| w.is_visible().unwrap_or(false));
+    if guide_open {
+        return;
+    }
+    let slow = status().as_ref().is_some_and(|s| s.slow_off);
+    let key = app
+        .state::<AppState>()
+        .settings()
+        .hotkeys
+        .dictation_key()
+        .label();
+    let app = app.clone();
+    let started = std::thread::Builder::new()
+        .name("splashdown-setup-notice".into())
+        .spawn(move || {
+            let (title, text, buttons): (_, _, &[&str]) = if slow {
+                (
+                    "Your words are typed just as you say them",
+                    "Tidying them up is slow on this computer, so it's off. You can change \
+                     that in Settings → Models & spending."
+                        .to_string(),
+                    &["OK", "Keep it on anyway"],
+                )
+            } else {
+                (
+                    "Splashdown now tidies up what you say",
+                    format!(
+                        "Try it anywhere you type: hold {key} and say “{TRY_SAYING}” It comes \
+                         out as “{TRY_GETTING}”"
+                    ),
+                    &["OK"],
+                )
+            };
+            let answer = crate::prompt::tell(&app, title, &text, buttons, ANNOUNCED_FOR);
+            if slow
+                && answer == Some(1)
+                && let Err(e) = tauri::async_runtime::block_on(keep_slow_tidy_up(app))
+            {
+                tracing::warn!("couldn't keep tidying up on: {e}");
+            }
+        });
+    if let Err(e) = started {
+        tracing::warn!("couldn't say that tidying up is ready: {e}");
+    }
 }
 
 /// Switches tidying up to the built-in `model`.
@@ -514,7 +578,7 @@ async fn speed_test(app: &AppHandle) -> Option<u32> {
     .flatten()
 }
 
-/// Keeps the measured speed (for Settings → AI Models), without rebuilding
+/// Keeps the measured speed (for Settings → Models & spending), without rebuilding
 /// anything: it changes nothing about how dictation runs.
 fn remember_speed(app: &AppHandle, ms: u32) {
     let state = app.state::<AppState>();
