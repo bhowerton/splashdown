@@ -39,7 +39,7 @@ tokio = { workspace = true, features = ["rt-multi-thread", "time"], optional = t
 [target.'cfg(target_os = "macos")'.dependencies]
 splashdown-apple-shim = { workspace = true, optional = true }
 # Computer use (exploration): Cua Driver's MIT-licensed driver, pinned.
-cua-driver-sdk = { git = "https://github.com/trycua/cua", rev = "50242387d74cf82ccbed20846fc134e7a49ffa7c", optional = true }
+cua-driver-sdk = { git = "https://github.com/trycua/cua", rev = "405c43c447afd4426f75149a52ddc73a1ff982ba", optional = true }
 
 [features]
 default = ["full", "local-speech", "natural-voice"]

@@ -646,9 +646,13 @@ impl<'a> Agent<'a> {
                     }),
                 )
             }
+            // Cua moves the pointer with a click that presses no button.
             Action::MouseMove(p) => (
-                "move_cursor",
-                json!({ "target": desktop, "x": p.0, "y": p.1, "session": CUA_SESSION }),
+                "click",
+                json!({
+                    "target": desktop, "x": p.0, "y": p.1, "button": "none",
+                    "delivery_mode": "background", "session": CUA_SESSION,
+                }),
             ),
             Action::Scroll {
                 direction,
