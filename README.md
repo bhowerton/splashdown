@@ -58,7 +58,7 @@ It works wherever you type: email, chat, documents, the browser, your terminal a
 
 ## Your coding agent can ask you out loud
 
-Claude Code, Codex, Cursor and other MCP clients can put a question to you through Splashdown. The question appears on screen, you say your answer, tap the key, and the cleaned-up text goes back to the agent.
+Claude Code, Codex, Cursor and other MCP clients can put a question to you through Splashdown. Splashdown reads the question to you and shows it on screen. You say your answer, tap the key, and the cleaned-up text goes back to the agent. One switch turns the voice off.
 
 Set it up in **Settings → Privacy & system → Set up an agent**, or for Claude Code on a Mac:
 
@@ -122,7 +122,7 @@ API keys live in the system keychain, history is off until you turn it on, and l
 
 ## How well it works
 
-The built-in AI model passes 84% of our cleanup tests. The default cloud models pass between 85% and 98%, depending on the provider, so a key is worth trying if you want the best results. The tests cover filler words, changes of mind, formatting, instructions, and text that tries to give the AI orders. They're a small set, and the speech tests use a synthetic voice, so treat the scores as a guide.
+The built-in AI model passes 89% of our cleanup tests (112 of 126). The default cloud models passed between 85% and 98% of an earlier, smaller set, depending on the provider, so a key is worth trying if you want the best results. The tests cover filler words, changes of mind, formatting, instructions, summaries, dictation in 11 languages, and text that tries to give the AI orders. They're a small set, and the speech tests use a synthetic voice, so treat the scores as a guide.
 
 [eval/README.md](eval/README.md) has the score for every model tried and shows how to run the tests yourself.
 
