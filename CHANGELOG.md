@@ -13,6 +13,7 @@ What changed in each release of Splashdown. Downloads are on the [releases page]
 - **Tasks go to the right person more often.** In a long meeting, the built-in model could put your task under someone else's name. Its notes quote people word for word, so each quote is now looked up in the transcript and given back to whoever said it, in any language. A task copied in someone else's own words gets their name in front.
 - **Fewer made-up tasks in meeting summaries.** Grumbling about the coffee is less likely to become an action item.
 - **More reliable sync and dictation.** Syncing no longer loses a change made while it's running, a microphone that's plugged in or switched is followed, a newer Ask or Compose request replaces the one before it, and models already downloaded are checked before they're used.
+- **Security: a new JavaScript engine for links.** Transcribing a page such as YouTube uses a small JavaScript engine, QuickJS, that Splashdown downloads. The version it used has known memory-safety holes that a web page's code could exploit. It's now the fixed version, and a copy you already have is replaced the next time you transcribe a link.
 - **Directions to settings match the sidebar.** Messages that sent you to "AI Models" or "Permissions" now name the section it's under.
 
 ## 0.15.0 — 2026-12-10

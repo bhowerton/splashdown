@@ -62,8 +62,13 @@ pub async fn notes_transcribe_url(url: String, app: AppHandle) -> Result<(), Str
             }),
         );
     }
-    let item = match helper {
-        Some(helper) => {
+    let ready = match &helper {
+        Some(helper) => super::link_helper::replace_outdated_engine(helper).await,
+        None => Ok(()),
+    };
+    let item = match (helper, ready) {
+        (_, Err(e)) => Err(e),
+        (Some(helper), Ok(())) => {
             let (url, dir) = (url.clone(), dir.clone());
             tauri::async_runtime::spawn_blocking(move || {
                 if super::link_helper::update_due(&helper) {
@@ -83,7 +88,7 @@ pub async fn notes_transcribe_url(url: String, app: AppHandle) -> Result<(), Str
             .map_err(|e| e.to_string())
             .and_then(|r| r)
         }
-        None => download_file(&url, &dir).await,
+        (None, Ok(())) => download_file(&url, &dir).await,
     };
     if shown && !queue().running {
         show(&app, None);

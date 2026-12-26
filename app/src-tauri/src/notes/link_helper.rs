@@ -17,23 +17,26 @@ struct Pinned {
     sha256: &'static str,
 }
 
-/// QuickJS-NG v0.17.0, pinned: it changes rarely, and publishes no
+/// QuickJS-NG v0.19.0, pinned: it changes rarely, and publishes no
 /// checksum list of its own (these are GitHub's, for the release files).
+/// It runs JavaScript from the sites linked to, so a security fix there is
+/// a reason to move on: a copy that isn't this one is replaced before it's
+/// used again (`replace_outdated_engine`).
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const QJS: Option<Pinned> = Some(Pinned {
-    url: "https://github.com/quickjs-ng/quickjs/releases/download/v0.17.0/qjs-darwin-arm64",
-    sha256: "8be3ddfe3397d2e692e4e1e8972ee9d032a0a580505d2f8b4ea528cf1b651c11",
+    url: "https://github.com/quickjs-ng/quickjs/releases/download/v0.19.0/qjs-darwin-arm64",
+    sha256: "7d5cb645b74e3c3f69b5b3b1c0467851d8d6e597c6edff12f60492a5af09e662",
 });
 #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
 const QJS: Option<Pinned> = Some(Pinned {
-    url: "https://github.com/quickjs-ng/quickjs/releases/download/v0.17.0/qjs-darwin-x86_64",
-    sha256: "9e5e101b4fd13cda3204222ca9f8be35412c41dcdef3745829633b7a67245412",
+    url: "https://github.com/quickjs-ng/quickjs/releases/download/v0.19.0/qjs-darwin-x86_64",
+    sha256: "e1238931b00aa6957cd47d87708d01004c316be42e35bc973e54b519f75ea0a1",
 });
 // Also on ARM Windows, which runs it emulated.
 #[cfg(windows)]
 const QJS: Option<Pinned> = Some(Pinned {
-    url: "https://github.com/quickjs-ng/quickjs/releases/download/v0.17.0/qjs-windows-x86_64.exe",
-    sha256: "2aeabf0092c3262d6b2609824418f7dd7ed1f1df939f73b2b15645230cac0d77",
+    url: "https://github.com/quickjs-ng/quickjs/releases/download/v0.19.0/qjs-windows-x86_64.exe",
+    sha256: "b1315b129faab4fd7fa466946289f33446917476e86cbb5ad523124318e6628c",
 });
 #[cfg(not(any(target_os = "macos", windows)))]
 const QJS: Option<Pinned> = None;
@@ -108,11 +111,7 @@ pub async fn install(models_dir: &Path) -> Result<(), String> {
     };
     let dir = dir(models_dir);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let client = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(15))
-        .user_agent("Splashdown")
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = client()?;
 
     download(&client, qjs.url, qjs.sha256, &dir.join(format!("qjs{EXE}"))).await?;
 
@@ -150,6 +149,38 @@ pub async fn install(models_dir: &Path) -> Result<(), String> {
     touch(&dir);
     tracing::info!("link helper installed: yt-dlp {tag}, QuickJS");
     Ok(())
+}
+
+fn client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .user_agent("Splashdown")
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+/// Downloads the JavaScript engine again if the helper's isn't the pinned
+/// one: a copy from an earlier version of the app, which may have known
+/// security holes. An error means it must not be run.
+pub async fn replace_outdated_engine(helper: &Helper) -> Result<(), String> {
+    // One at a time: two links would write the same file.
+    static REPLACING: tauri::async_runtime::Mutex<()> = tauri::async_runtime::Mutex::const_new(());
+    let (true, Some(qjs), Some(pinned)) = (helper.managed, &helper.qjs, QJS) else {
+        return Ok(());
+    };
+    let _one = REPLACING.lock().await;
+    if has_sha256(qjs, pinned.sha256) {
+        return Ok(());
+    }
+    download(&client()?, pinned.url, pinned.sha256, qjs)
+        .await
+        .map_err(|e| format!("Couldn't update the link helper. {e}"))?;
+    tracing::info!("link helper: QuickJS replaced with the current version");
+    Ok(())
+}
+
+fn has_sha256(file: &Path, sha256: &str) -> bool {
+    std::fs::read(file).is_ok_and(|bytes| format!("{:x}", Sha256::digest(&bytes)) == sha256)
 }
 
 /// The SHA-256 for `name` in a `SHA2-256SUMS` file.
@@ -280,6 +311,45 @@ mod tests {
         assert_eq!(checksum_for(sums, "yt-dlp_macos").as_deref(), Some("0f92"));
         assert_eq!(checksum_for(sums, "yt-dlp.exe").as_deref(), Some("f538"));
         assert_eq!(checksum_for(sums, "yt-dlp"), None);
+    }
+
+    fn helper_with_engine(name: &str, engine: &[u8]) -> Helper {
+        let dir = std::env::temp_dir().join(format!("splashdown-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let qjs = dir.join(format!("qjs{EXE}"));
+        std::fs::write(&qjs, engine).unwrap();
+        Helper {
+            yt_dlp: dir.join(format!("yt-dlp{EXE}")),
+            qjs: Some(qjs),
+            managed: true,
+        }
+    }
+
+    #[test]
+    fn a_file_is_told_by_its_checksum() {
+        let helper = helper_with_engine("checksum", b"abc");
+        let qjs = helper.qjs.unwrap();
+        let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert!(has_sha256(&qjs, abc));
+        std::fs::write(&qjs, b"abd").unwrap();
+        assert!(!has_sha256(&qjs, abc));
+        std::fs::remove_dir_all(qjs.parent().unwrap()).unwrap();
+        assert!(!has_sha256(&qjs, abc));
+    }
+
+    #[test]
+    #[ignore = "downloads the JavaScript engine from GitHub"]
+    fn an_outdated_engine_is_replaced() {
+        let helper = helper_with_engine("engine", b"an older version");
+        tauri::async_runtime::block_on(replace_outdated_engine(&helper)).unwrap();
+        let qjs = helper.qjs.unwrap();
+        assert!(has_sha256(&qjs, QJS.unwrap().sha256));
+        let out = std::process::Command::new(&qjs)
+            .args(["-e", "console.log(6 * 7)"])
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "42");
+        std::fs::remove_dir_all(qjs.parent().unwrap()).unwrap();
     }
 
     #[test]
