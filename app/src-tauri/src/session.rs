@@ -166,6 +166,9 @@ enum Msg {
     SetupFinished,
     /// From the control channel; see `session/control.rs`.
     Control(Request, control::Reply),
+    /// The coding agent's question with this number was read aloud, or that
+    /// was stopped.
+    QuestionRead(u64, crate::reading::Ended),
     /// A preset's own shortcut: start a dictation with it, or finish one.
     PresetShortcut(String),
     /// Replace the last AI-edited insertion with what was said.
@@ -583,6 +586,10 @@ struct Controller {
     pipeline_error: Option<String>,
     /// What the last voice action added, and when, for "undo that".
     last_action: Option<(crate::voice_actions::Undo, Instant)>,
+    /// A coding agent's question being read aloud, to record the answer to
+    /// once it has been.
+    asking: Option<control::Asking>,
+    next_question: u64,
     /// Dictations in a row the built-in model was slow to tidy up, and
     /// whether a cloud key was suggested (once per run).
     slow_local: u8,
@@ -640,6 +647,8 @@ impl Controller {
             suggested_cloud: false,
             pipeline_error: None,
             last_action: None,
+            asking: None,
+            next_question: 0,
         }
     }
 
@@ -667,7 +676,8 @@ impl Controller {
             }
 
             match self.rx.recv_timeout(wake.saturating_duration_since(now)) {
-                Ok(Msg::Action(action)) => self.handle(action),
+                Ok(Msg::Action(action)) => self.key_action(action),
+                Ok(Msg::QuestionRead(n, how)) => self.question_read(n, how),
                 // Applied at the top of the loop, once nothing is recording.
                 Ok(Msg::Reconfigure(engine, keys)) => self.waiting_settings = Some((*engine, keys)),
                 Ok(Msg::Partial(p)) => self.on_partial(p),

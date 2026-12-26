@@ -45,6 +45,7 @@ function renderPrivacy() {
   $("pv-window").checked = s.general.compose_reads_window !== false;
   $("pv-screen-words").checked = s.general.screen_words !== false;
   $("pv-ask-notes").checked = s.notes?.ask_uses_notes !== false;
+  $("pv-agents-speak").checked = s.general.speak_questions !== false;
   $("pv-agents-read").checked = !!s.notes?.agents_read;
   $("pv-agents-write").checked = !!s.notes?.agents_write;
   $("pv-agents-write").disabled = !s.notes?.agents_read;

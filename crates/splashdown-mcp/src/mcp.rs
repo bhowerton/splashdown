@@ -225,13 +225,13 @@ fn ask_tool() -> Value {
     json!({
         "name": TOOL,
         "title": "Ask the user by voice",
-        "description": "Ask the user a question and get their spoken answer as text. Splashdown shows the question on screen and records until the user taps their dictation key (Esc cancels); the answer is transcribed and lightly cleaned up. Blocks until the user answers (at most 10 minutes). Use for decisions, preferences and clarifications; keep the question short.",
+        "description": "Ask the user a question and get their spoken answer as text. Splashdown shows the question on screen, reads it aloud (unless the user turned that off), then records until the user taps their dictation key (Esc cancels); the answer is transcribed and lightly cleaned up. Blocks until the user answers (at most 10 minutes). Use for decisions, preferences and clarifications; keep the question short.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "question": {
                     "type": "string",
-                    "description": "The question to show the user, in a sentence."
+                    "description": "The question to show the user and read aloud: one plain sentence, without code or Markdown."
                 }
             },
             "required": ["question"]

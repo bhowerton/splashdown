@@ -182,6 +182,8 @@ fn answer(app: &AppHandle, intent: Intent) -> Result<Reply, String> {
             let text = control(Request::Listen {
                 prompt,
                 to: Some("Shortcuts".into()),
+                // A shortcut has its own Speak Text action.
+                speak: false,
             })?
             .unwrap_or_default();
             Ok(Reply {

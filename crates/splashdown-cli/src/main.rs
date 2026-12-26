@@ -245,6 +245,7 @@ fn run() -> Result<()> {
         Command::Listen { prompt } => Some(Request::Listen {
             prompt: prompt.clone(),
             to: None,
+            speak: false,
         }),
         Command::Note { text } => Some(Request::Note {
             text: Some(text.join(" ")).filter(|t| !t.trim().is_empty()),

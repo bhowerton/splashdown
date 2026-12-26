@@ -266,6 +266,7 @@ function collect() {
   // The default (on for Windows, off for macOS) is saved as unset.
   const pillDefault = state.platform === "windows";
   s.notes.meeting_pill = $("mt-pill").checked === pillDefault ? null : $("mt-pill").checked;
+  s.general.speak_questions = $("pv-agents-speak").checked ? null : false;
   s.notes.agents_read = $("pv-agents-read").checked;
   s.notes.ask_uses_notes = $("pv-ask-notes").checked ? null : false;
   s.notes.agents_write = $("pv-agents-read").checked && $("pv-agents-write").checked;

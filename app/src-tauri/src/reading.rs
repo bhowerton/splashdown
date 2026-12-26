@@ -38,6 +38,19 @@ const POLL: Duration = Duration::from_millis(80);
 /// How long a warning stays in the pill.
 const WARNING_FOR: Duration = Duration::from_secs(3);
 
+/// Called when a reading ends. Must not wait: whatever stops a reading
+/// runs it.
+type OnEnd = Box<dyn FnOnce(Ended) + Send>;
+
+/// How a reading ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ended {
+    /// It was read to the end, or couldn't be read.
+    Read,
+    /// Stopped part-way: Esc, or something else started.
+    Stopped,
+}
+
 /// A reading in progress.
 struct Reading {
     n: u64,
@@ -55,6 +68,9 @@ struct Reading {
     shown: u64,
     /// Set when it's stopped, for the natural voice's playback.
     stop: std::sync::Arc<AtomicBool>,
+    /// Told how it ended (a coding agent's question, whose answer is
+    /// recorded next).
+    on_end: Option<OnEnd>,
     /// Music paused while it reads; dropping it plays it again.
     _quiet: Option<splashdown_platform::QuietOutput>,
 }
@@ -100,7 +116,7 @@ impl Reader {
 
     /// Stops this reading (if it's still the current one).
     pub fn cancel(self) {
-        finish(self.0);
+        finish(self.0, Ended::Stopped);
     }
 
     /// Nothing more is coming: once what's queued is read, it's done.
@@ -115,15 +131,30 @@ impl Reader {
 /// Starts a reading, stopping any before it. `label` is what the pill says
 /// ("Reading aloud").
 pub fn start(label: &str) -> Reader {
+    begin(&format!("{label} · Esc to stop"), None)
+}
+
+/// Reads a question aloud, showing `label`, and says when that's over, so
+/// its answer can be recorded. It never asks about downloading a voice: a
+/// system voice reads it then.
+pub fn question(text: &str, label: &str, on_end: impl FnOnce(Ended) + Send + 'static) {
+    let reader = begin(label, Some(Box::new(on_end)));
+    reader.push(text);
+    reader.close();
+}
+
+fn begin(label: &str, on_end: Option<OnEnd>) -> Reader {
     stop();
     let Some(ui) = UI.get() else {
+        if let Some(on_end) = on_end {
+            on_end(Ended::Read);
+        }
         return Reader(u64::MAX);
     };
     let general = ui.settings().map(|s| s.general).unwrap_or_default();
     let n = COUNT.fetch_add(1, Ordering::SeqCst) + 1;
-    let esc = "Esc to stop";
     ui.show(OverlayState::Reading {
-        label: format!("{label} · {esc}"),
+        label: label.to_string(),
     });
     *reading() = Some(Reading {
         n,
@@ -135,6 +166,7 @@ pub fn start(label: &str) -> Reader {
         speed: general.read_speed(),
         shown: ui.generation(),
         stop: std::sync::Arc::default(),
+        on_end,
         _quiet: splashdown_platform::quiet_output(Quieten::Pause),
     });
     changed(true);
@@ -143,7 +175,7 @@ pub fn start(label: &str) -> Reader {
         .spawn(move || read_all(n));
     if let Err(e) = started {
         tracing::warn!("couldn't start reading aloud: {e}");
-        finish(n);
+        finish(n, Ended::Read);
     }
     Reader(n)
 }
@@ -164,7 +196,7 @@ pub fn read(text: &str, label: &str) -> Result<(), String> {
 pub fn stop() {
     let n = reading().as_ref().map(|r| r.n);
     if let Some(n) = n {
-        finish(n);
+        finish(n, Ended::Stopped);
     }
 }
 
@@ -211,19 +243,26 @@ fn next_piece(n: u64) -> Option<String> {
 /// and the text is English, otherwise in a system voice.
 fn read_all(n: u64) {
     let Some(first) = next_piece(n) else {
-        return finish(n);
+        return finish(n, Ended::Read);
     };
-    let Some((voice, language, speed, stop)) = reading()
-        .as_ref()
-        .filter(|r| r.n == n)
-        .map(|r| (r.voice.clone(), r.language, r.speed, r.stop.clone()))
+    let Some((voice, language, speed, stop, question)) =
+        reading().as_ref().filter(|r| r.n == n).map(|r| {
+            let question = r.on_end.is_some();
+            (
+                r.voice.clone(),
+                r.language,
+                r.speed,
+                r.stop.clone(),
+                question,
+            )
+        })
     else {
         return;
     };
     let automatic = voice.is_none();
     let name = natural_name(voice.as_deref(), language).map(str::to_string);
     let mut speech = name.as_ref().and_then(|_| natural_speech());
-    if speech.is_none() && name.is_some() && automatic && offer_download(n) {
+    if speech.is_none() && name.is_some() && automatic && !question && offer_download(n) {
         speech = natural_speech();
     }
     if !current(n) {
@@ -268,20 +307,24 @@ fn read_all(n: u64) {
         }
     };
     let failed = result.is_err() && current(n);
-    finish(n);
-    if let Err(e) = result
+    if let Err(e) = &result
         && failed
     {
         tracing::warn!("couldn't read aloud: {e}");
-        if let Some(ui) = UI.get() {
-            ui.show(OverlayState::Message {
-                tone: splashdown_platform::Tone::Warning,
-                text: "Couldn't read that aloud".into(),
-            });
-            let shown = ui.generation();
-            std::thread::sleep(WARNING_FOR);
-            ui.hide_if_unchanged(shown);
-        }
+    }
+    finish(n, Ended::Read);
+    // A question is on screen as well, and its answer is recorded now.
+    if failed
+        && !question
+        && let Some(ui) = UI.get()
+    {
+        ui.show(OverlayState::Message {
+            tone: splashdown_platform::Tone::Warning,
+            text: "Couldn't read that aloud".into(),
+        });
+        let shown = ui.generation();
+        std::thread::sleep(WARNING_FOR);
+        ui.hide_if_unchanged(shown);
     }
 }
 
@@ -389,9 +432,9 @@ fn current(n: u64) -> bool {
 }
 
 /// Ends reading `n`: the voice stops, music plays again and the pill goes.
-fn finish(n: u64) {
+fn finish(n: u64, how: Ended) {
     let ended = reading().take_if(|r| r.n == n);
-    let Some(ended) = ended else {
+    let Some(mut ended) = ended else {
         return;
     };
     WAKE.notify_all();
@@ -400,8 +443,12 @@ fn finish(n: u64) {
     if let Some(ui) = UI.get() {
         ui.hide_if_unchanged(ended.shown);
     }
+    let on_end = ended.on_end.take();
     drop(ended);
     changed(false);
+    if let Some(on_end) = on_end {
+        on_end(how);
+    }
 }
 
 fn changed(on: bool) {
@@ -539,7 +586,7 @@ pub struct NaturalStatus {
 
 // ---------------------------------------------------------------- commands
 
-/// The voices for Settings → AI Models → Text to speech.
+/// The voices for Settings → Models & spending → Text to speech.
 #[tauri::command]
 pub async fn reading_voices() -> Vec<Voice> {
     tauri::async_runtime::spawn_blocking(voices)

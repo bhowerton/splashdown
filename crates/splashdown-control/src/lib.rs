@@ -75,6 +75,10 @@ pub enum Request {
         /// Shortcuts". Unset: "Answer sent".
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to: Option<String>,
+        /// Read `prompt` aloud first, and record once it's been read
+        /// (unless Settings turns that off).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        speak: bool,
     },
     /// With `text`, add it to the capture note. Without, start a
     /// hands-free recording that goes into a note, or finish the one in
@@ -405,21 +409,32 @@ mod tests {
             Request::parse(r#"{"cmd":"listen"}"#),
             Ok(Request::Listen {
                 prompt: None,
-                to: None
+                to: None,
+                speak: false,
             })
         );
         assert_eq!(
             Request::parse(r#"{"cmd":"listen","prompt":"Which one?"}"#),
             Ok(Request::Listen {
                 prompt: Some("Which one?".into()),
-                to: None
+                to: None,
+                speak: false,
             })
         );
         assert_eq!(
             Request::parse(r#"{"cmd":"listen","to":"Shortcuts"}"#),
             Ok(Request::Listen {
                 prompt: None,
-                to: Some("Shortcuts".into())
+                to: Some("Shortcuts".into()),
+                speak: false,
+            })
+        );
+        assert_eq!(
+            Request::parse(r#"{"cmd":"listen","prompt":"Which one?","speak":true}"#),
+            Ok(Request::Listen {
+                prompt: Some("Which one?".into()),
+                to: None,
+                speak: true,
             })
         );
         assert!(Request::parse(r#"{"cmd":"format-disk"}"#).is_err());
@@ -529,6 +544,7 @@ mod tests {
         let line = to_line(&Request::Listen {
             prompt: Some("two\nlines".into()),
             to: None,
+            speak: false,
         });
         assert_eq!(line, "{\"cmd\":\"listen\",\"prompt\":\"two\\nlines\"}\n");
         assert_eq!(to_line(&Request::Cancel), "{\"cmd\":\"cancel\"}\n");
@@ -583,6 +599,7 @@ mod tests {
             &Request::Listen {
                 prompt: Some("echo".into()),
                 to: None,
+                speak: false,
             },
         )
         .unwrap();

@@ -11,17 +11,41 @@ use splashdown_control::Request;
 use splashdown_core::gesture::Action;
 use splashdown_platform::{OverlayState, Selection, Tone};
 
-use super::{Active, Controller};
+use super::{Active, Controller, Msg, head_chars};
+use crate::reading::Ended;
 
 /// Where a control request's answer goes: `Ok(Some(text))` for `Listen`.
 pub(super) type Reply = mpsc::Sender<Result<Option<String>, String>>;
 
 const NOT_RECORDING: &str = "Not recording";
+const CANCELED: &str = "Canceled";
+/// How much of a question the pill shows while it's read aloud.
+const QUESTION_CHARS: usize = 70;
+
+/// A question waiting for its answer to be recorded.
+pub(super) struct Asking {
+    /// Tells it from an earlier question, whose reading may only now have
+    /// said that it stopped.
+    n: u64,
+    prompt: Option<String>,
+    /// Where the answer goes, for the overlay once it's sent.
+    to: Option<String>,
+    reply: Reply,
+}
 
 impl Controller {
     pub(super) fn control(&mut self, request: Request, reply: Reply) {
         let recording = self.lock().is_recording();
         let result = match request {
+            // A question is being read aloud: on to its answer.
+            Request::Toggle | Request::Start if self.asking.is_some() => {
+                self.record_answer();
+                Ok(None)
+            }
+            Request::Cancel if self.asking.is_some() => {
+                self.drop_question();
+                Ok(None)
+            }
             Request::Toggle | Request::Stop if recording => {
                 let finished = self.lock().finish();
                 if let Some(a) = finished {
@@ -134,15 +158,24 @@ impl Controller {
                 Ok(None)
             }
             Request::Listen { .. } if recording => Err("Already recording".into()),
-            Request::Listen { prompt, to } => match self.start_external() {
-                Ok(()) => {
-                    // Answered when the recording ends (`answer`), or the
-                    // reply is dropped if it's discarded.
-                    self.listen(prompt, to, reply);
-                    return;
+            Request::Listen { .. } if self.asking.is_some() => {
+                Err("Already asking a question".into())
+            }
+            // Answered when the recording ends (`answer`), or the reply is
+            // dropped if it's discarded.
+            Request::Listen { prompt, to, speak } => {
+                self.next_question += 1;
+                self.asking = Some(Asking {
+                    n: self.next_question,
+                    prompt,
+                    to,
+                    reply,
+                });
+                if !(speak && self.speak_question()) {
+                    self.record_answer();
                 }
-                Err(e) => Err(e),
-            },
+                return;
+            }
         };
         let _ = reply.send(result);
     }
@@ -238,6 +271,114 @@ impl Controller {
         }
         self.handle(Action::HandsFree);
         Ok(())
+    }
+
+    /// Reads the waiting question aloud; `question_read` follows. False if
+    /// it's only to be shown: that's turned off, there's nothing to read,
+    /// dictation can't start anyway, or a recording of the computer's sound
+    /// would have it in it.
+    fn speak_question(&self) -> bool {
+        let Some(asking) = &self.asking else {
+            return false;
+        };
+        let Some(text) = asking.prompt.clone().filter(|p| !p.trim().is_empty()) else {
+            return false;
+        };
+        let wanted = self
+            .ui
+            .settings()
+            .is_some_and(|s| s.general.speak_questions());
+        if !wanted || self.engine.is_err() || crate::meeting::is_running() {
+            return false;
+        }
+        let (n, tx) = (asking.n, self.tx.clone());
+        let label = format!("{} · Esc to cancel", head_chars(&text, QUESTION_CHARS));
+        crate::reading::question(&text, &label, move |how| {
+            let _ = tx.send(Msg::QuestionRead(n, how));
+        });
+        true
+    }
+
+    /// Question `n` was read aloud: its answer is next. Stopped instead
+    /// (Esc, or something else was started), it's not answered.
+    pub(super) fn question_read(&mut self, n: u64, how: Ended) {
+        if self.asking.as_ref().is_none_or(|a| a.n != n) {
+            return;
+        }
+        match how {
+            Ended::Read => self.record_answer(),
+            Ended::Stopped => self.drop_question(),
+        }
+    }
+
+    /// The user doesn't want to answer the waiting question.
+    fn drop_question(&mut self) {
+        if let Some(asking) = self.asking.take() {
+            crate::reading::stop();
+            let _ = asking.reply.send(Err(CANCELED.into()));
+            self.notice(Tone::Info, CANCELED);
+        }
+    }
+
+    /// Starts a hands-free recording of the answer to the waiting question.
+    fn record_answer(&mut self) {
+        let Some(asking) = self.asking.take() else {
+            return;
+        };
+        match self.start_external() {
+            Ok(()) => self.listen(asking.prompt, asking.to, asking.reply),
+            Err(e) => {
+                let _ = asking.reply.send(Err(e));
+            }
+        }
+    }
+
+    /// The dictation key's gestures. While a question is read aloud, the
+    /// key stops that and answers it: held, or only tapped.
+    pub(super) fn key_action(&mut self, action: Action) {
+        match action {
+            Action::Start => {
+                let asking = self.asking.take();
+                self.handle(Action::Start);
+                if let Some(asking) = asking {
+                    if self.active.is_some() {
+                        self.listen(asking.prompt, asking.to, asking.reply);
+                    } else {
+                        let _ = asking
+                            .reply
+                            .send(Err("Couldn't start recording".to_string()));
+                    }
+                }
+            }
+            // Too short a press to have said anything: hands-free instead,
+            // as after the whole question.
+            Action::Cancel { silent: true } => {
+                let answering = self
+                    .active
+                    .as_mut()
+                    .filter(|a| !a.hands_free)
+                    .and_then(|a| {
+                        let reply = a.reply_to.take()?;
+                        let prompt = match &a.shown {
+                            OverlayState::Question { text } => Some(text.clone()),
+                            _ => None,
+                        };
+                        Some((prompt, a.answer_to.take(), reply))
+                    });
+                self.handle(action);
+                if let Some((prompt, to, reply)) = answering {
+                    self.next_question += 1;
+                    self.asking = Some(Asking {
+                        n: self.next_question,
+                        prompt,
+                        to,
+                        reply,
+                    });
+                    self.record_answer();
+                }
+            }
+            action => self.handle(action),
+        }
     }
 
     /// Turns the recording just started into an answer for `reply`: plain

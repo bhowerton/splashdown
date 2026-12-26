@@ -136,6 +136,9 @@ pub struct GeneralSettings {
     /// How fast text is read aloud, 1.0 being the voice's usual pace.
     /// Unset means 1.0.
     pub read_speed: Option<f32>,
+    /// Read a coding agent's question aloud before recording the answer.
+    /// Unset means on.
+    pub speak_questions: Option<bool>,
     /// The natural voices were offered (and downloaded, or not) the first
     /// time something was read without them.
     pub natural_voice_offered: bool,
@@ -205,6 +208,11 @@ impl GeneralSettings {
     /// How fast text is read aloud, from half to twice the usual pace.
     pub fn read_speed(&self) -> f32 {
         self.read_speed.unwrap_or(1.0).clamp(0.5, 2.0)
+    }
+
+    /// Whether a coding agent's question is read aloud, not only shown.
+    pub fn speak_questions(&self) -> bool {
+        self.speak_questions.unwrap_or(true)
     }
 
     pub fn whisper_mode(&self) -> bool {
