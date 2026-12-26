@@ -2,7 +2,7 @@
 
 What changed in each release of Splashdown. Downloads are on the [releases page](https://github.com/bhowerton/splashdown/releases).
 
-## Unreleased
+## 0.16.0 — 2026-12-26
 
 - **Dictation in other languages stays in them.** The built-in model often turned Spanish, French, German and other languages into English while tidying them up. It's now told which language you're speaking, from the text and from the languages chosen in Settings, and if the result still comes back in another language, your own words are typed instead. If you dictate very short sentences, choosing your language in Settings → Words & language helps.
 - **Summaries and to-dos do too.** A summary of a French note or a German meeting came out in English with the built-in model. Now it's in the language of the text, headings included, for long meetings as well. A transform you wrote or edited can still ask for another language.
