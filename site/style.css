@@ -73,9 +73,6 @@ h1 span {
 /* The four things, each a way into its section. */
 .lede a { color: var(--ink); border-bottom: 1px solid rgba(255, 154, 61, 0.55); }
 .lede a:hover { text-decoration: none; border-bottom-color: var(--orange-light); }
-/* Three short facts under the subhead, each with a check. */
-.proof { display: flex; gap: 8px 22px; justify-content: center; flex-wrap: wrap; margin: 0 0 30px; padding: 0; list-style: none; font-size: 15px; font-weight: 600; }
-.proof li::before { content: "✓"; margin-right: 7px; color: var(--orange-light); }
 /* How it works, in a line, above the demo. */
 .also { margin: 0 0 22px; font-size: 15px; color: var(--muted); }
 
@@ -119,9 +116,25 @@ h1 span {
 
 h2 { font-size: clamp(28px, 4vw, 40px); letter-spacing: -0.02em; line-height: 1.15; margin: 0 0 36px; text-align: center; }
 /* A sentence under a section's title, when the title needs one. */
-.section-lede { max-width: 680px; margin: -18px auto 32px; text-align: center; font-size: 19px; color: var(--muted); }
+.section-lede { max-width: 680px; margin: -18px auto 32px; text-align: center; text-wrap: balance; font-size: 19px; color: var(--muted); }
 /* Four points on the computer section: two by two, not three and one. */
 #local .grid { max-width: 780px; }
+
+/* What you say, and what gets typed. */
+.swaps { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; }
+.swap { display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 24px; }
+.swap p { margin: 0; }
+.swap .said { color: var(--muted); font-style: italic; }
+.swap .picked { font-style: normal; color: var(--ink); background: rgba(47, 100, 184, 0.75); padding: 0.1em 0.3em; border-radius: 4px; }
+.swap .typed { margin: 16px 0; padding: 14px 16px; border-radius: 10px; background: #fff; color: #111827; font-weight: 600; }
+.swap .how { margin-top: auto; font-size: 15px; color: var(--muted); }
+.after { max-width: 680px; margin: 36px auto 0; text-align: center; color: var(--muted); }
+/* The rest of what it does, each a way into the features page. */
+.more-list { list-style: none; margin: 0 auto; padding: 0; max-width: 1000px; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.more-list a { display: block; height: 100%; padding: 18px 20px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); color: var(--ink); }
+.more-list a:hover { text-decoration: none; background: rgba(255, 255, 255, 0.12); }
+.more-list b { display: block; }
+.more-list span { font-size: 15px; color: var(--muted); }
 
 /* Features as open columns, not boxes: an orange stroke above each title
    and room between them. */
@@ -135,6 +148,7 @@ h2 { font-size: clamp(28px, 4vw, 40px); letter-spacing: -0.02em; line-height: 1.
 .grid p { margin: 0; color: var(--muted); line-height: 1.65; }
 
 .shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; margin-top: 40px; }
+.shots.pair { max-width: 1000px; margin: 56px auto 0; }
 .shots figure { margin: 0; }
 .shots img { width: 100%; height: auto; display: block; border-radius: 12px; border: 1px solid var(--line); }
 .shots figcaption { margin-top: 10px; font-size: 14px; color: var(--muted); text-align: center; }

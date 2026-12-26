@@ -3,15 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Splashdown: dictation that runs on your computer. Free for Mac and Windows</title>
-<meta name="description" content="Dictation that runs on your computer. Hold a key, speak, and clean text appears in any app, with speech and AI models that run on your own machine, so nothing you say leaves it. Works offline after the first download. No account, no servers, no analytics. Also writes down your meetings, videos and voice memos, and answers questions from your notes. Free and open source for Mac and Windows.">
+<title>Splashdown: free dictation with AI cleanup, on your own Mac or PC</title>
+<meta name="description" content="Hold a key, talk, and clean text appears in any app. Splashdown is free, open-source dictation for Mac and Windows with the AI editor built in. It runs on your own computer: no subscription, no account, no API key.">
 <link rel="canonical" href="https://splashdown.app/">
 <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="assets/icon-180.png">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://splashdown.app/">
-<meta property="og:title" content="Splashdown: dictation that runs on your computer">
-<meta property="og:description" content="Free, open-source dictation for Mac and Windows. The speech and AI models run on your computer, so nothing you say leaves it. It also writes down your meetings, videos and voice memos. No account, no servers.">
+<meta property="og:title" content="Dictation that cleans up after you">
+<meta property="og:description" content="Hold a key, talk, let go. Free and open source for Mac and Windows, with the AI editor built in and running on your own computer.">
 <meta property="og:image" content="https://splashdown.app/assets/og.png">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#0A1440">
@@ -22,13 +22,9 @@
 <header class="top">
   <a class="brand" href="./"><img src="assets/icon.svg" alt="" width="36" height="36">Splashdown</a>
   <nav>
-    <a href="#features">Features</a>
-    <a href="#actions">Voice actions</a>
-    <a href="#translate">Translate</a>
-    <a href="#read">Read aloud</a>
-    <a href="#notes">Notes &amp; meetings</a>
-    <a href="#hooks">Follow-ups</a>
-    <a href="#privacy">Privacy</a>
+    <a href="#local">On your computer</a>
+    <a href="#agents">Coding agents</a>
+    <a href="features/">All features</a>
     <a href="#faq">FAQ</a>
     <a class="gh" href="https://github.com/bhowerton/splashdown">GitHub</a>
   </nav>
@@ -36,317 +32,124 @@
 
 <main>
   <section class="hero">
-    <h1>Your voice,<br>on <span>your computer.</span></h1>
-    <p class="lede">Hold a key, speak, and your words are typed into any app. The speech and AI models run on your computer, so what you say stays there. You can <a href="#actions">tell it what to do</a>, <a href="#read">hear text read back</a>, and <a href="#notes">turn anything you hear into notes</a>.</p>
-    <ul class="proof" aria-label="In short">
-      <li>Runs on your computer</li>
-      <li>Works offline</li>
-      <li>No account, no servers</li>
-      <li>Free and open source</li>
-    </ul>
+    <h1>Dictation that<br>cleans up <span>after you.</span></h1>
+    <p class="lede">Hold a key, talk, let go. Clean text appears in whatever app you're in, edited by an AI that runs on your own computer.</p>
     <div class="cta">
       <a class="btn primary" id="download" href="mac">Download for Mac</a>
       <a class="btn" id="other" href="windows">Download for Windows</a>
     </div>
-    <p class="fine" id="fine">macOS 12+ (Apple Silicon and Intel) · Windows 10 and 11 · Signed releases</p>
-    <p class="fine">The first run downloads the models, about 3 GB. After that it works without the internet.</p>
+    <p class="fine">Free and open source · No account, no subscription, no API key</p>
+    <p class="fine">macOS 12+ (Apple Silicon and Intel) · Windows 10 and 11 · Signed releases</p>
     <p class="brew">or <code>brew install --cask bhowerton/tap/splashdown</code></p>
     <img class="demo" src="assets/demo.svg" width="960" height="480" alt="Animation: holding Option and saying 'um, so can we meet Tuesday… actually Thursday at 3' types 'Can we meet Thursday at 3?' into an email; then tapping Shift and saying 'make it more formal' rewrites it to 'Would Thursday at 3 p.m. work for you?'">
     <p class="watch"><a href="https://youtu.be/rW0RhD7pt7c">▶ Watch the 1-minute demo</a></p>
   </section>
 
-  <section class="features" id="local">
-    <h2>It runs on your computer.</h2>
-    <p class="section-lede">A fresh install does the work here, not on a server. You can check that, because the code is open.</p>
-    <div class="grid">
-      <article>
-        <h3>The models are on your machine</h3>
-        <p>Speech to text and the AI that tidies your words both run on your computer. Nothing you say, type or record leaves it. On recent Apple Silicon Macs it can use the models Apple builds into macOS too.</p>
-      </article>
-      <article>
-        <h3>Works offline after the first download</h3>
-        <p>The first run downloads the models, about 3 GB. Speech comes first, about half a gigabyte, and dictation works as soon as it's there. After that you can turn the internet off.</p>
-      </article>
-      <article>
-        <h3>No account, no servers, no analytics</h3>
-        <p>There is nothing to sign up for and nobody's server to send words to. By default the only connections are downloading the models and looking for a new version.</p>
-      </article>
-      <article>
-        <h3>Cloud only if you add your own key</h3>
-        <p>If you want a cloud provider, you add your own API key and pay that provider directly. Settings → Privacy shows where your words go, and one switch refuses every cloud service.</p>
-      </article>
-    </div>
-  </section>
-
   <section class="features" id="features">
-    <h2>Talk the way you talk. Get the text you meant.</h2>
+    <h2>You talk. It edits.</h2>
+    <div class="swaps">
+      <div class="swap">
+        <p class="said">"um so let's meet at three, no wait, four o'clock"</p>
+        <p class="typed">Let's meet at four o'clock.</p>
+        <p class="how">Filler words and changes of mind disappear. Your wording stays yours.</p>
+      </div>
+      <div class="swap">
+        <p class="said">"for the offsite we need snacks, a projector and name tags"</p>
+        <p class="typed">• Snacks<br>• A projector<br>• Name tags</p>
+        <p class="how">Tap Right Shift while you talk and say "make this a bulleted list".</p>
+      </div>
+      <div class="swap">
+        <p class="said"><span class="picked">Can we meet Thursday at 3?</span><br>"make it more formal"</p>
+        <p class="typed">Would Thursday at 3 p.m. work for you?</p>
+        <p class="how">Select text, hold the key and say what to change.</p>
+      </div>
+    </div>
+    <p class="after">It works in email, chat, documents, the browser, your terminal and your code editor. Want exactly what you said? One shortcut swaps it back in.</p>
+  </section>
+
+  <section class="features" id="local">
+    <h2>The AI is on your computer.</h2>
+    <p class="section-lede">Both parts run on your machine: the model that hears you, and the one that edits.</p>
     <div class="grid">
       <article>
-        <h3>Works in every app</h3>
-        <p>Email, Slack, Messages, docs, the browser, your terminal or code editor. Hold the key wherever the cursor is.</p>
+        <h3>Nothing to sign up for</h3>
+        <p>No account, no API key and no AI server to set up. Splashdown downloads its models and runs them for you.</p>
       </article>
       <article>
-        <h3>Cleans up, doesn't rewrite</h3>
-        <p>The "um"s, false starts and do-overs disappear, punctuation appears, and your words stay yours. Want it exactly as said? Hold the key and press 2.</p>
+        <h3>Nothing you say leaves</h3>
+        <p>In the default setup, your voice and text go nowhere. After the first download it works with the internet off.</p>
       </article>
       <article>
-        <h3>Commands in any language</h3>
-        <p>"Make that more formal." "Delete that last sentence." "Envíalo." Say what you want however you'd phrase it; there's no list of magic words.</p>
+        <h3>A download you should know about</h3>
+        <p>The models are about 3 GB. Speech comes first, about half a gigabyte, and you can dictate as soon as it's there. The AI editor uses about 3 GB of memory, and there's a smaller one for 8 GB computers.</p>
       </article>
       <article>
-        <h3>A style for every app</h3>
-        <p>Presets switch on their own: casual in Messages, polished in email, exact in your terminal. Names in the chat on screen come out right, and a name you fix once is learned.</p>
-      </article>
-      <article>
-        <h3>On your computer, unless you choose the cloud</h3>
-        <p>It starts with models on your computer: the built-in local model, or Apple's on-device models. If you'd rather, add your own OpenRouter, OpenAI, Anthropic, Groq or Google Gemini key, with a spending limit.</p>
-      </article>
-      <article>
-        <h3>Free and open source, for good</h3>
-        <p>No subscription, no word limits, no account. You can read what it does: the code is on GitHub under MIT or Apache-2.0, and every release is signed.</p>
+        <h3>The cloud, only if you ask</h3>
+        <p>You can add your own key for a cloud model and set a spending limit. Settings always shows where your words go, and one switch refuses every cloud service.</p>
       </article>
     </div>
-    <div class="shots">
-      <figure><img src="assets/presets.png" loading="lazy" alt="Settings, Presets: Default, Email, Texting, Work chat and Code presets, with cleanup level and tone choices"><figcaption>Presets for every app</figcaption></figure>
-      <figure><img src="assets/insights.png" loading="lazy" alt="Settings, Insights: words this week, words per minute, time saved, a 30-day chart and words per app"><figcaption>Insights, counted only on your computer</figcaption></figure>
-      <figure><img src="assets/privacy.png" loading="lazy" alt="Settings, Privacy: where speech and text go for the current settings, and local-only mode"><figcaption>See exactly where your words go</figcaption></figure>
+    <div class="shots pair">
+      <figure><img src="assets/privacy.png" loading="lazy" alt="Settings, Privacy: speech to text, cleanup and live preview each marked On this computer, and local-only mode"><figcaption>See exactly where your words go</figcaption></figure>
+      <figure><img src="assets/presets.png" loading="lazy" alt="Settings, Presets: Default, Email, Texting, Work chat and Code presets, with cleanup level and tone choices"><figcaption>Casual in chat, polished in email, exact in your terminal</figcaption></figure>
     </div>
   </section>
 
-  <section class="features" id="actions">
-    <h2>Say what to do, not just what to write.</h2>
-    <img class="demo" src="assets/actions.svg" width="960" height="480" loading="lazy" alt="Animation: holding Option, tapping Shift and saying 'remind me at 5 to stretch' adds a reminder for 17:00; 'search YouTube for paella recipes' opens the search; 'deploy staging', one of your own actions, shows exactly what will run and asks first, then runs it. Music in the corner is turned down while each command is said.">
+  <section class="features" id="agents">
+    <h2>Your coding agent can ask you out loud.</h2>
+    <p class="section-lede">Claude Code, Codex, Cursor and other MCP clients can put a question to you through Splashdown. Say your answer, and the cleaned-up text goes back to the agent.</p>
     <div class="grid">
       <article>
-        <h3>Open, search, play</h3>
-        <p>"Open Spotify." "Search YouTube for paella recipes." "Go to GitHub." "Pause the music." "Set the volume to 30." In any language, however you'd phrase it.</p>
+        <h3>Answer without typing</h3>
+        <p>The question appears on screen and Splashdown listens. Tap the key when you've finished, or press Esc to cancel.</p>
       </article>
       <article>
-        <h3>Reminders, events and to-dos</h3>
-        <p>"Remind me at 5 to stretch." "Add dentist to my calendar on Thursday at 4." "Add milk to my to-dos." Changed your mind? "Undo that."</p>
+        <h3>Say file names</h3>
+        <p>When you dictate into Claude Code or Cursor, the file names you say become <code>@file</code> mentions.</p>
       </article>
       <article>
-        <h3>Your own actions</h3>
-        <p>Give a link, a script or keys to press a name, and say it: "deploy staging", "next slide", "open issue 42". Splashdown shows exactly what will run and asks first, until you choose Always allow.</p>
-      </article>
-      <article>
-        <h3>Nothing sent, deleted or bought</h3>
-        <p>An email opens as a draft for you to send. Shortcuts and your own actions ask before they run. Text you've selected can't give orders, and nothing happens while you type a password.</p>
-      </article>
-      <article>
-        <h3>Music steps aside</h3>
-        <p>Whatever's playing is turned down while you speak, as with Siri, and comes back when you let go. Or have it muted or paused.</p>
-      </article>
-      <article>
-        <h3>"What can I say?"</h3>
-        <p>Ask, and a window lists everything you can say or press, with your own keys and actions. The setup guide has you try the main things first, one at a time.</p>
+        <h3>Your notes stay closed</h3>
+        <p>An agent can search your notes and meetings only after you turn that on, and searching your dictations has a switch of its own.</p>
       </article>
     </div>
+    <p class="after">Set it up in Settings → Privacy &amp; system → Set up an agent. <a href="https://github.com/bhowerton/splashdown/blob/main/docs/AGENTS.md">How it works →</a></p>
   </section>
 
-  <section class="features" id="compose">
-    <h2>Say what to write, not the words.</h2>
-    <div class="grid">
-      <article>
-        <h3>"Reply saying I'm in"</h3>
-        <p>Hold the key, tap Right Shift and say what you want. It's written right into your reply, for the app you're in and the conversation on screen, read without selecting it: a greeting and your name in an email, short in a chat.</p>
-      </article>
-      <article>
-        <h3>Sounds like you</h3>
-        <p>It writes the way you do in the conversation, and learns from how you edit its drafts. You can read what it learned, change it, or forget it.</p>
-      </article>
-      <article>
-        <h3>Nothing made up</h3>
-        <p>Names, dates and numbers come only from what you said, the message and your notes; anything missing is left for you to fill in. Hidden instructions in an email are ignored.</p>
-      </article>
-    </div>
-  </section>
-
-  <section class="features" id="translate">
-    <h2>Speak your language. Write in theirs.</h2>
-    <img class="demo" src="assets/translate.svg" width="960" height="480" loading="lazy" alt="Animation: in a new email, holding Option and tapping T shows '→ Spanish', and tapping T again '→ French'; saying 'see you Thursday at 3?' types 'On se voit jeudi à 15 h ?'. Then, in a work chat where Lukas writes in German, holding Option shows '→ German (their language)' with no key to press, and the reply is typed in German.">
-    <div class="grid">
-      <article>
-        <h3>Hold, tap T, speak</h3>
-        <p>Hold the dictation key, tap T and talk: it comes out in Spanish, French or any of five languages you pick. Tap T again for the next one. The first time, choose from a short list; nothing to set up first.</p>
-      </article>
-      <article>
-        <h3>Reply in their language</h3>
-        <p>Turn it on, and in an email or chat that's clearly in German, what you say is written in German, with no key to press. It reads only the messages, and does nothing when the conversation is mixed or too short to tell.</p>
-      </article>
-      <article>
-        <h3>Translate what you read</h3>
-        <p>Select text and tap T while holding the key. In your own text it's replaced; on a web page or a message you received, the translation opens beside it, and Read aloud says it in that language. So does anything you ask of text you can't edit.</p>
-      </article>
-    </div>
-  </section>
-
-  <section class="features" id="read">
-    <h2>Hear it, too.</h2>
-    <div class="grid">
-      <article>
-        <h3>"Read this to me"</h3>
-        <p>Select text and say it, and it's read aloud: an email before you send it, a long message, what you just dictated. Esc stops it, and music pauses while it reads.</p>
-      </article>
-      <article>
-        <h3>"Read me a summary of this"</h3>
-        <p>A short summary written for listening, read as it's written. Or "read me the action items". The answer stays in a panel to copy.</p>
-      </article>
-      <article>
-        <h3>A natural voice, on your computer</h3>
-        <p>Phonon reads English in a voice that sounds like a person, with dates and amounts said properly: open source, a small download, quick even on an older PC. Other languages get your system's best voice.</p>
-      </article>
-    </div>
-  </section>
-
-  <section class="features" id="notes">
-    <h2>Turn anything you hear into notes.</h2>
-    <p class="section-lede">A call, a webinar in your browser, a podcast, a YouTube video, a lecture in the room: pick the app, and what it says is written into a note as it plays, on your computer.</p>
-    <picture>
-      <source media="(max-width: 640px)" srcset="assets/sources-tall.svg" width="520" height="740">
-      <img class="demo sources" src="assets/sources.svg" width="960" height="500" loading="lazy" alt="Animation: a video call, a podcast app, a video in the browser, the room and a file take turns; each one's sound flows into Splashdown and becomes a note line by line, with time stamps, a summary or action items, and tags.">
-    </picture>
-    <div class="grid">
-      <article>
-        <h3>Any app's audio, as notes</h3>
-        <p>Choose an app (a browser tab's webinar, a podcast player, a call you're only listening to) and only that app's sound is recorded and transcribed. Or the room's microphone, a voice memo, a video file or a YouTube link.</p>
-      </article>
-      <article>
-        <h3>Notes that are just files</h3>
-        <p>Every note is a Markdown file in a folder you choose, so Obsidian sees them too. Keep them in iCloud Drive, Dropbox, Google Drive or OneDrive with one click to have them everywhere, and <a href="iphone/">say a note on your iPhone</a> to add it. What you dictate into your Inbox is filed under the day you said it. Nested folders, #tags, ⌘K to find anything, and formatting as you write.</p>
-      </article>
-      <article>
-        <h3>Meeting notes without a bot</h3>
-        <p>Record your microphone and what the call plays, turn by turn, recorded and transcribed on your computer, with your own notes beside the live transcript. Each voice on the call is told apart, and on a Mac the title comes from your calendar. A summary of decisions and action items follows, even for an hour-long meeting with the AI on your computer. Splashdown offers to record when a call starts, saying what it will do and reminding you to let people know, and a meeting that stopped too soon carries on in the same note.</p>
-      </article>
-      <article>
-        <h3>Ask your notes</h3>
-        <p>Hold the key, press A and ask, from any app, or press ⌘J in Notes. Answers come from your notes, found by what they mean as well as their words, and link to the ones they used.</p>
-      </article>
-      <article>
-        <h3>Rewrites you check first</h3>
-        <p>Clean up, summarize, turn into an email or say how in your own words. See exactly what changed, then keep it or try again.</p>
-      </article>
-      <article>
-        <h3>Nothing gets lost</h3>
-        <p>If a provider fails or the app closes mid-sentence, the recording is kept and turned into text when you're ready. Earlier versions of every note are kept too.</p>
-      </article>
-    </div>
-    <div class="shots">
-      <figure><img src="assets/notes.png" loading="lazy" alt="Notes: folders and tags on the left, the notes list, and a note with its tags and a Rewrite bar"><figcaption>Folders, tags and Markdown files</figcaption></figure>
-      <figure><img src="assets/meeting.png" loading="lazy" alt="A meeting note: Summary, Transcript and My notes tabs, with the overview, decisions and action items"><figcaption>A meeting, summarized</figcaption></figure>
-      <figure><img src="assets/ask.png" loading="lazy" alt="Ask beside a note: a question about the launch, answered with numbered links to the notes it came from"><figcaption>Answers with their sources</figcaption></figure>
-    </div>
-  </section>
-
-  <section class="features" id="meetings">
-    <h2>Meetings that remember who's who.</h2>
-    <img class="demo" src="assets/speakers.svg" width="960" height="480" loading="lazy" alt="Animation: in Monday's meeting note, clicking Speaker 2 offers the people invited, and choosing Priya Shah renames every turn; her voice is kept on this computer. In Thursday's meeting, Priya Shah's turns carry her name and 'recognized by voice', while a new voice stays Speaker 2.">
-    <div class="grid">
-      <article>
-        <h3>Name someone once</h3>
-        <p>After a call, the other people are told apart as Speaker 1, 2 and so on, or Them on a one-on-one call. Pick a name from the invite, and every turn they said takes it.</p>
-      </article>
-      <article>
-        <h3>Known by voice next time</h3>
-        <p>In later meetings, people you've named are recognized by their voice, on a Mac, and only when it's a clear match. Anyone new stays Speaker 1, 2 until you name them.</p>
-      </article>
-      <article>
-        <h3>Voices stay on your computer</h3>
-        <p>It's off until you turn it on. A voiceprint is kept only for people you name, never in your notes and never sent anywhere, and Settings lists them, each with Forget.</p>
-      </article>
-    </div>
-  </section>
-
-  <section class="features" id="carry-on">
-    <h2>Stopped too soon? Carry on.</h2>
-    <img class="demo" src="assets/carry-on.svg" width="960" height="480" loading="lazy" alt="Animation: a meeting note, Design review, ends at 12:40. Carry on recording is chosen from its menu; a line marks where it was carried on, and the new turns are timed from there. When it ends at 21:15, the summary is written again from all of it and the recording is one recording, 21:15 long.">
-    <div class="grid">
-      <article>
-        <h3>The same note</h3>
-        <p>A meeting ended early, or picked up again after a break. Choose Carry on recording from the note's menu, and more is recorded into it: a line marks where it picked up, and the new turns are timed from where it stopped.</p>
-      </article>
-      <article>
-        <h3>One summary</h3>
-        <p>When it ends, the summary is written again from the whole meeting, in place of the old one, with your own notes as before.</p>
-      </article>
-      <article>
-        <h3>One recording</h3>
-        <p>If you keep recordings, the new part is joined to the first, so the meeting still plays from any turn and can be transcribed again as one.</p>
-      </article>
-    </div>
-  </section>
-
-  <section class="features" id="hooks">
-    <h2>It follows up, so you don't have to.</h2>
-    <p class="section-lede">Before a meeting, as it starts, when it ends, at the end of the week: say what you want once, in your own words, and it happens each time.</p>
-    <img class="demo" src="assets/hooks.svg" width="960" height="480" loading="lazy" alt="Animation: one meeting from start to finish. Ten minutes before Design review on the calendar, a panel shows a brief from the last notes about it. Two minutes before it starts, a card offers to join it on Zoom and record it. When it ends, its to-dos become reminders and a follow-up email waits as a draft. On Friday at 4, the week's notes become a weekly review.">
-    <div class="grid">
-      <article>
-        <h3>A brief before each meeting</h3>
-        <p>A few minutes before a meeting on your calendar, on a Mac, the AI reads your notes from the last times you met and says what was decided, what you said you'd do and what others said they'd do.</p>
-      </article>
-      <article>
-        <h3>Join and record in a click</h3>
-        <p>Turn it on, and two minutes before a meeting on your calendar starts, on a Mac, a small card shows it with Join and Record. Join opens its Zoom, Meet, Teams or Webex link, and Record starts the note, named from the event. Each meeting is offered once.</p>
-      </article>
-      <article>
-        <h3>Reminders and a draft after</h3>
-        <p>What you said you'd do becomes reminders in the list you name, and the follow-up email opens as a draft for you to check and send. Or have decisions, key points or study cards put in the note.</p>
-      </article>
-      <article>
-        <h3>A weekly review on Friday</h3>
-        <p>At a time you set, the notes of the week or the day become a review: what was decided, what's still open, what's waiting on others. A panel says when it's ready, or say "run my weekly review".</p>
-      </article>
-      <article>
-        <h3>Your words, or your script</h3>
-        <p>"Draft the follow-up email." "List what I said I'd do." Hooks need no script, and the common ones are ready to start from. Or run a program with the text, or send it to Zapier, Make, n8n or a Slack webhook.</p>
-      </article>
-      <article>
-        <h3>Nothing behind your back</h3>
-        <p>A hook's AI can only write: an email is a draft, never sent, and nothing said in a meeting can add a recipient. It asks once before using a cloud AI, and What ran lists everything your hooks did.</p>
-      </article>
-    </div>
-  </section>
-
-  <section class="features" id="files">
-    <h2>Drop a file, or just a folder.</h2>
-    <img class="demo" src="assets/folder.svg" width="960" height="480" loading="lazy" alt="Animation: standup.mp4 is copied into a folder Splashdown watches; once it's copied it becomes a transcript note, line by line, on this computer. Then standup.srt appears beside the video, and the video plays with those subtitles.">
-    <div class="grid">
-      <article>
-        <h3>Watched folders</h3>
-        <p>Choose a folder, like where Zoom saves recordings or your recorder imports to, and every new audio or video file there becomes a transcript note by itself, once it's finished copying. Nothing is done twice.</p>
-      </article>
-      <article>
-        <h3>Subtitles in a click</h3>
-        <p>Save any transcript or meeting as SRT or VTT subtitles, or have them saved beside each watched video. Transcribed on your computer, every caption is timed to the words.</p>
-      </article>
-      <article>
-        <h3>Shortcuts on a Mac</h3>
-        <p>Dictate, add to a note, record a voice note or a meeting, transcribe a file, find and read notes, or ask them a question, as actions in your own shortcuts.</p>
-      </article>
-    </div>
+  <section class="features" id="more">
+    <h2>And when you want more.</h2>
+    <p class="section-lede">You can ignore all of this and just dictate.</p>
+    <ul class="more-list">
+      <li><a href="features/#actions"><b>Voice actions</b><span>"Remind me at 5 to stretch"</span></a></li>
+      <li><a href="features/#compose"><b>Write it for me</b><span>"Reply saying I'm in"</span></a></li>
+      <li><a href="features/#translate"><b>Translate</b><span>Speak your language, write in theirs</span></a></li>
+      <li><a href="features/#read"><b>Read aloud</b><span>"Read me a summary of this"</span></a></li>
+      <li><a href="features/#notes"><b>Notes and meetings</b><span>Calls, podcasts and videos, written down</span></a></li>
+      <li><a href="features/#hooks"><b>Follow-ups</b><span>A draft after each meeting</span></a></li>
+    </ul>
   </section>
 
   <section class="privacy" id="privacy">
-    <h2>Private by default</h2>
-    <p>Splashdown has no servers, no account and no analytics. In the default setup your voice and text go nowhere. If you add a cloud provider's key, they go to that provider, straight from your computer, and to no one else. API keys stay in your system keychain, history is off unless you turn it on, and the logs never contain what you said. Reading aloud happens on your computer.</p>
-    <p><a href="privacy">Everything that leaves your computer, and everything it keeps →</a></p>
+    <h2>Free, open, and made by one person</h2>
+    <p>Splashdown is made by <a href="https://github.com/bhowerton">@bhowerton</a>, who uses it every day. It's young, so your first impressions are especially useful: <a href="https://github.com/bhowerton/splashdown/issues">say what didn't work</a>.</p>
+    <p>There are no servers and no analytics, and the code is there to check. <a href="privacy">Everything that leaves your computer, and everything it keeps →</a></p>
   </section>
 
   <section class="faq" id="faq">
     <h2>Questions</h2>
     <details>
-      <summary>Where do my words go?</summary>
-      <p>Nowhere, in the default setup. The speech and AI models run on your computer, so what you say, type or record stays there. Splashdown has no accounts, no servers of its own and no analytics; by default it only downloads the models and looks for app updates. If you choose a cloud provider, you add your own key and your words go to that provider, and Settings → Privacy shows exactly where. One switch there refuses every cloud service. <a href="privacy">The full list</a>.</p>
+      <summary>How is it different from other open-source dictation apps?</summary>
+      <p>The editor comes with it. Some open-source dictation apps give you the transcript and leave the cleanup to an API key or a local AI server you set up yourself. Splashdown downloads its own AI model and runs it for you, on Mac and Windows. If you want the smallest possible download, or you use Linux, another app will suit you better.</p>
+    </details>
+    <details>
+      <summary>Is it really free?</summary>
+      <p>Yes. Splashdown is open source and costs nothing, and you can read the code to check what it does. With the models on your computer it costs nothing at all. If you want a cloud provider, you pay that provider directly with your own key; typical dictation costs cents a month, and you can set a monthly limit.</p>
     </details>
     <details>
       <summary>Does it work offline?</summary>
       <p>Yes, after the first run. That run downloads the models, about 3 GB in all. Speech comes first, about half a gigabyte, and dictation works as soon as it's there. After that it needs no internet. On an Apple Silicon Mac with macOS 26 it can use Apple's built-in models instead. Text is read aloud on your computer too, in a natural voice that's a small download. If you add a cloud provider, that part needs the internet.</p>
     </details>
     <details>
-      <summary>Is it really free?</summary>
-      <p>Yes. Splashdown is open source and costs nothing, and you can read the code to check what it does. With the models on your computer it costs nothing at all. If you want a cloud provider, you pay that provider directly with your own key; typical dictation costs cents a month, and you can set a monthly limit.</p>
+      <summary>Will it run well on an older or slower PC?</summary>
+      <p>Speech to text runs well almost anywhere. The built-in AI that cleans up your words needs more: it uses the processor's fast instructions, and the graphics chip on Windows where there is one. Setup times it on your computer, and if it's slow, says so and suggests a cloud key, which takes about a second for a few cents a day. You can also turn the AI off and have your words typed exactly as you say them.</p>
     </details>
     <details>
       <summary>Which languages does it understand?</summary>
@@ -357,65 +160,18 @@
       <p>Built-in dictation types your words as spoken. Splashdown also cleans them up, follows instructions ("make it a list"), edits by voice, adapts its style per app, learns your vocabulary, does things when you ask, and reads text back to you.</p>
     </details>
     <details>
+      <summary>Is there a version for Linux or my phone?</summary>
+      <p>Not today. Splashdown runs on Mac and Windows. On an iPhone, <a href="iphone/">a shortcut</a> sends notes you say to your computer.</p>
+    </details>
+    <details>
       <summary>I'm switching from another dictation app. Can I bring my words?</summary>
       <p>Yes. Export your dictionary or snippets from the other app, then choose <strong>Settings → Words &amp; language → Import…</strong> in Splashdown. Your vocabulary, corrections and snippets come along, nothing you already have changes, and there's no word limit waiting for you.</p>
-    </details>
-    <details>
-      <summary>Can a team or a company use it?</summary>
-      <p>Yes, and still with no server and no accounts. One list of names and corrections in a folder you all share gives everyone the same spellings: start it under <strong>Settings → Words &amp; language → Your team's words</strong> and send the invite link it copies; a teammate joins with a click. On computers an organization manages, a configuration profile (macOS) or Group Policy (Windows) can turn on local-only mode, turn history off, and decide how updates arrive. <a href="https://github.com/bhowerton/splashdown/blob/main/docs/TEAMS.md">Splashdown for teams</a> has the details.</p>
-    </details>
-    <details>
-      <summary>Can it do things on my computer, not just type?</summary>
-      <p>Yes, when you turn on voice actions in Settings → Actions. Hold the dictation key, tap Right Shift and say what to do: open an app, search, control music and volume, add a reminder, event or to-do, draft an email, run a Shortcut on a Mac, or one of your own actions (a link, a script or keys to press). It never sends, deletes or buys anything, and Shortcuts and your own actions ask before they run.</p>
-    </details>
-    <details>
-      <summary>Can it read text to me?</summary>
-      <p>Yes. Select text, hold the dictation key and say "read this to me", or "read me a summary of this" for a short summary written for listening. English is read in Phonon, an open-source voice that sounds like a person and runs on your computer; other languages use your system's best voice. Esc stops it, and music pauses while it reads.</p>
-    </details>
-    <details>
-      <summary>Will it run well on an older or slower PC?</summary>
-      <p>Speech to text runs well almost anywhere. The built-in AI that cleans up your words needs more: it uses the processor's fast instructions, and the graphics chip on Windows where there is one. Setup times it on your computer, and if it's slow, says so and suggests a cloud key, which takes about a second for a few cents a day. You can also turn the AI off and have your words typed exactly as you say them.</p>
-    </details>
-    <details>
-      <summary>Does it stop my music while I talk?</summary>
-      <p>It turns other sounds down while you hold the key, and puts them back when you let go. You can choose mute or pause instead, or leave them be. If your speakers' volume can't be changed from the computer (some audio interfaces), it pauses Spotify and Music on a Mac, or whatever's playing on Windows.</p>
-    </details>
-    <details>
-      <summary>Can it turn a video or podcast playing on my computer into notes?</summary>
-      <p>Yes. In Notes, choose Transcribe, then the app that's playing: a webinar in your browser, a podcast app, a video, a call you're only listening to. Only that app's sound is recorded, and what it says is written into a note as it plays, with time stamps, then a summary if you like. It also takes the room's microphone, audio and video files, and YouTube or podcast links.</p>
-    </details>
-    <details>
-      <summary>Does it record meetings? Does a bot join the call?</summary>
-      <p>No bot joins. Splashdown records your microphone and what your computer plays, on your computer, and writes the conversation into a note as it goes, each turn marked You or Them. It offers to record when a call starts, and on a Mac it can offer a meeting on your calendar two minutes before it starts, with Join and Record. Tell people they're being recorded. With speech-to-text on your computer, nothing leaves it; with a cloud AI, it asks before sending the transcript for a summary.</p>
-    </details>
-    <details>
-      <summary>Can it tell who said what, and remember them?</summary>
-      <p>Yes. At the end of a meeting the other people are told apart (Speaker 1, 2…, or Them on a one-on-one call), and you name them from the invite or by typing. Turn on Recognize people you've named (Mac) and they're named by voice in later meetings when it's a clear match. Their voiceprints stay on your computer, and some places regulate keeping them, so ask people first if you're unsure.</p>
-    </details>
-    <details>
-      <summary>Can it do things by itself, like follow up after a meeting?</summary>
-      <p>Yes, with hooks, in Settings → Actions → When something happens. When a meeting ends, the AI can draft the follow-up email, turn what you said you'd do into reminders, or list the decisions. A hook can also run on a schedule (a weekly review of your notes) or, on a Mac, a few minutes before a meeting on your calendar, with a brief from your last notes about it. Emails open as drafts and are never sent for you, and you can run your own script or send to a web address instead of asking the AI.</p>
-    </details>
-    <details>
-      <summary>A meeting stopped too soon. Do I need a second note?</summary>
-      <p>No. Choose Carry on recording from the meeting note's menu, and more is recorded into the same note: the new turns are timed from where it stopped, the summary is written again from all of it, and a kept recording stays one recording.</p>
-    </details>
-    <details>
-      <summary>Can it make subtitles?</summary>
-      <p>Yes. Any transcript or meeting can be saved as SRT or VTT subtitles from the note's menu, and a watched folder can save them beside each video it transcribes. With speech-to-text on your computer the captions are timed to each word; with cloud speech the times are estimated.</p>
-    </details>
-    <details>
-      <summary>Where are my notes kept?</summary>
-      <p>In a folder you choose (Documents › Splashdown Notes unless you pick another), one Markdown file per note, with folders as real folders. Other apps can open and edit them, and Splashdown picks up their changes. Nothing is kept in a database or a cloud of ours.</p>
-    </details>
-    <details>
-      <summary>Does it work with coding agents?</summary>
-      <p>Yes. File names you say become <code>@file</code> mentions for Claude Code or Cursor, and the <code>splashdown-mcp</code> server lets an agent ask you a question by voice and, if you allow it, search, read and add to your notes, and go through your meetings by date. Searching what you dictated has a switch of its own, off until you turn it on.</p>
     </details>
     <details>
       <summary>Something isn't working.</summary>
       <p>See <a href="https://github.com/bhowerton/splashdown/blob/main/docs/TROUBLESHOOTING.md">troubleshooting</a>, or use <strong>Send feedback</strong> in the app's menu to open an issue with your versions filled in.</p>
     </details>
+    <p class="more">More answers are on the <a href="features/#faq">features page</a>.</p>
   </section>
 
   <section class="final">
@@ -431,6 +187,7 @@
 <footer>
   <nav>
     <a href="https://github.com/bhowerton/splashdown">GitHub</a>
+    <a href="features/">Features</a>
     <a href="changelog">Changelog</a>
     <a href="privacy">Privacy</a>
     <a href="https://github.com/bhowerton/splashdown/blob/main/docs/TROUBLESHOOTING.md">Troubleshooting</a>
@@ -441,6 +198,14 @@
   <p class="badges"><a href="https://www.opensourcealternatives.to"><img src="assets/badge-osa.svg" alt="As seen on Open Source Alternatives" width="270" height="20"></a></p>
 </footer>
 
+<script>
+  // These sections moved to the features page. Old links to them still work.
+  (function () {
+    var moved = ["actions", "compose", "translate", "read", "notes", "meetings", "carry-on", "hooks", "files"];
+    var id = location.hash.slice(1);
+    if (moved.indexOf(id) >= 0) location.replace("features/#" + id);
+  })();
+</script>
 <script>
   // Put the visitor's platform first. Everyone can still pick either one.
   (function () {
